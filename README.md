@@ -90,6 +90,8 @@ npm run build
 - [TradingView](.agents/skills/tradingview/SKILL.md) uses the local TradingView tools.
 - [X Search](.agents/skills/x-search/SKILL.md) searches X and reads individual posts, quotes, and optional conversation replies.
 - [Google Search](.agents/skills/google-search/SKILL.md) finds organic Google web results and reads visible text from public pages.
+- [Reddit Search](.agents/skills/reddit-search/SKILL.md) reads the first rendered batch of Reddit post search results in Ego Lite.
+- [Market News Sweep](.agents/skills/market-news-sweep/SKILL.md) gathers RSS news, Hacker News results, SEC filings and US regulatory market data. The upstream news fetcher retains its [Apache 2.0 license](.agents/skills/market-news-sweep/LICENSE-APACHE-2.0).
 
 To use the skills across projects, run the commands you need from the repository root. If a skill is already installed, review that copy before replacing it.
 
@@ -98,9 +100,11 @@ mkdir -p "$HOME/.agents/skills"
 ln -s "$PWD/.agents/skills/tradingview" "$HOME/.agents/skills/tradingview"
 ln -s "$PWD/.agents/skills/x-search" "$HOME/.agents/skills/x-search"
 ln -s "$PWD/.agents/skills/google-search" "$HOME/.agents/skills/google-search"
+ln -s "$PWD/.agents/skills/reddit-search" "$HOME/.agents/skills/reddit-search"
+ln -s "$PWD/.agents/skills/market-news-sweep" "$HOME/.agents/skills/market-news-sweep"
 ```
 
-The search commands use Python 3 and a running Ego Lite session with `ego-browser` on PATH. X uses your existing login. Start a new agent session if the skills list was already loaded.
+X, Google, and Reddit search use Python 3 and a running Ego Lite session with `ego-browser` on PATH. X uses your existing login. Market News Sweep uses Python 3 and also uses Ego Lite for SEC full-text search. Start a new agent session if the skills list was already loaded.
 
 To read a Google result, pass its original URL to the same command. Use `--json` or `-j` for structured output.
 

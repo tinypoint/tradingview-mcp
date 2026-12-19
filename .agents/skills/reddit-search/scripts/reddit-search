@@ -1,0 +1,273 @@
+#!/usr/bin/env python3
+"""Read the first rendered batch of Reddit's ordinary post search via Ego Browser."""
+
+import argparse
+import json
+import re
+import shutil
+import subprocess
+import unicodedata
+import uuid
+from urllib.parse import urlencode
+
+
+RESULT_PREFIX = "REDDIT_SEARCH_RESULT "
+FINISHED = {"results", "explicit_empty"}
+
+# This function runs only in the page. It reads visible DOM and the status of
+# the existing document navigation; it makes no network requests of its own.
+BROWSER_CODE = r"""
+function readSearch({ limit, query, waiting = false }) {
+  const blocked = reason => ({ status: 'blocked', reason });
+  const failed = reason => ({ status: 'error', reason });
+  const text = node => (node?.innerText || '').replace(/\s+/g, ' ').trim();
+  const visible = node => Boolean(node?.getClientRects().length &&
+    getComputedStyle(node).visibility === 'visible' &&
+    !node.closest('[hidden], [inert], [aria-hidden="true"]'));
+  const status = performance.getEntriesByType('navigation')[0]?.responseStatus;
+  if (status === 403 || status === 429) return blocked('http_' + status);
+
+  const onReddit = ['https://www.reddit.com', 'https://reddit.com'].includes(location.origin);
+  if (onReddit && /^\/(?:login|register|account\/login)(?:\/|$)/i.test(location.pathname)) {
+    return blocked('login_required');
+  }
+  const onSearch = onReddit && /^\/search\/?$/.test(location.pathname) &&
+    new URLSearchParams(location.search).get('q') === query;
+
+  const main = document.querySelector('main, [role="main"], #main-content');
+  const headings = [...document.querySelectorAll('h1, h2, [role="heading"]')]
+    .filter(node => visible(node) && !node.closest('article, shreddit-post, a, search-telemetry-tracker'))
+    .map(text);
+  const dialogs = [...document.querySelectorAll('dialog[open], [role="dialog"], [aria-modal="true"]')]
+    .filter(visible).map(text);
+  const body = text(document.body);
+  const banners = headings.concat(dialogs);
+  if (body.length < 900 && !/Search results for/i.test(body)) banners.push(body);
+
+  if (banners.some(label => /blocked by network security|access (?:is )?denied|request blocked/i.test(label))) {
+    return blocked('access_denied');
+  }
+  if (banners.some(label => /\btoo many requests\b|rate limit exceeded|you are being rate limited/i.test(label))) {
+    return blocked('rate_limited');
+  }
+  if (banners.some(label => /verify (?:that )?(?:you are|you(?:'|’)re) (?:a )?human|human verification|are you a robot|checking your browser|complete (?:the )?captcha/i.test(label)) ||
+      [...document.querySelectorAll('iframe[title]')].some(frame => visible(frame) &&
+        /captcha|security challenge/i.test(frame.title) && frame.getBoundingClientRect().height > 20)) {
+    return blocked('verification_required');
+  }
+  if (banners.some(label => /^(?:log in|sign in|log in to reddit|sign in to reddit)[.!]?$/i.test(label)) ||
+      banners.some(label => /(?:log|sign) in to (?:continue|view (?:this|the) content|see (?:the|your) search results)|you must be logged in/i.test(label))) {
+    return blocked('login_required');
+  }
+  if (status >= 400) return failed('http_' + status);
+  if (!onSearch) return failed('unexpected_page');
+
+  const rows = [];
+  const seen = new Set();
+  const titleLinks = 'a[data-testid="post-title"][href], a[slot="title"][href], ' +
+    'a[data-testid="post-title-link"][href], a[role="heading"][href], ' +
+    ':is(h1,h2,h3,h4,[role="heading"]) a[href], a[href]:has(:is(h2,h3,h4))';
+  const cardSelector = 'search-telemetry-tracker, article, shreddit-post, ' +
+    '[data-testid="search-post-card"], [data-testid="post-container"], [data-testid="search-result-post"]';
+
+  function permalink(link) {
+    const url = new URL(link.href);
+    if (!['https://www.reddit.com', 'https://reddit.com'].includes(url.origin)) return null;
+    const match = /^\/r\/[A-Za-z0-9_]+\/comments\/([a-z0-9]+)(?:\/[^/]+)?\/?$/i.exec(url.pathname);
+    if (!match) return null;
+    return { id: match[1].toLowerCase(), url: 'https://www.reddit.com' + url.pathname };
+  }
+
+  if (main) {
+    for (const link of main.querySelectorAll(titleLinks)) {
+      if (!visible(link)) continue;
+      const title = text(link);
+      const post = permalink(link);
+      if (!post || !title || seen.has(post.id)) continue;
+      const card = link.closest(cardSelector);
+      if (link.closest('shreddit-ad-post, [data-promoted="true"], [data-testid="promoted-post"]') ||
+          card?.matches('[promoted]')) continue;
+      const row = { ...post, title };
+
+      // Only attribute metadata when the card owns one unambiguous post title.
+      if (card && [...card.querySelectorAll(titleLinks)].every(candidate => {
+        const other = visible(candidate) && permalink(candidate);
+        return !other || other.id === post.id;
+      })) {
+        const firstText = (selector, predicate = value => Boolean(value)) => [...card.querySelectorAll(selector)]
+          .filter(node => visible(node) && node.closest(cardSelector) === card)
+          .map(text).find(predicate);
+        const fields = {
+          subreddit: firstText('a[href*="/r/"]', value => /^r\/[a-z0-9_]+$/i.test(value)),
+          author: firstText('a[href*="/user/"], a[href*="/u/"]'),
+          time: firstText('time, faceplate-timeago, [data-testid="post-time"]'),
+          votes: firstText('span, button, [data-testid="post-vote-count"]',
+            value => /^[\d.,]+\s*[kmb]?\s+(?:up)?votes?$/i.test(value)),
+          comments: firstText('span, a, button, [data-testid="post-comment-count"]',
+            value => /^[\d.,]+\s*[kmb]?\s+comments?$/i.test(value)),
+        };
+        for (const [key, value] of Object.entries(fields)) {
+          if (value) row[key] = value;
+        }
+      }
+      rows.push(row);
+      seen.add(post.id);
+      if (rows.length >= limit) break;
+    }
+  }
+
+  if (rows.length) return { status: 'ok', reason: 'results', posts: rows };
+  const states = main ? [...main.querySelectorAll('h1, h2, h3, [role="status"], [role="alert"], p')]
+    .filter(node => visible(node) && !node.closest(cardSelector)) : [];
+  if (states.some(node => /^(?:no (?:search )?results(?: found)?|no posts found|we (?:couldn['’]t|didn['’]t) find (?:any )?(?:results|posts)(?: for .+)?|(?:hm|hmm)[,. ]+we couldn['’]t find any results(?: for .+)?)[.!…]?$/i.test(text(node)))) {
+    return { status: 'empty', reason: 'explicit_empty' };
+  }
+  if (states.some(node => /^(?:something went wrong|we had a server error|failed to load (?:search )?results|an error occurred)[.!]?$/i.test(text(node)))) {
+    return failed('page_error');
+  }
+  if (waiting) return false;
+  return failed(main ? 'unrecognized_results' : 'search_not_loaded');
+}
+
+async function search(config) {
+  const result = { status: 'error', reason: 'browser_error' };
+  try {
+    const task = await createTaskSpace(config.space);
+    result.space_created = true;
+    const page = task.page('p1');
+    try {
+      await page.goto(config.url, { waitUntil: 'domcontentloaded', timeout: 15000 });
+    } catch (error) {
+      const detail = String(error.message || error);
+      const code = /\b(?:HTTP\s*(?:status\s*)?|status(?: code)?[ :=]+)(403|429)\b/i.exec(detail)?.[1];
+      if (!code) throw error;
+      return { ...result, status: 'blocked', reason: 'http_' + code };
+    }
+
+    const args = { query: config.query, limit: config.limit, waiting: true };
+    let observed = await page.evaluate(readSearch, args);
+    if (!observed) {
+      try {
+        await page.waitForFunction(readSearch, args, { timeout: 4500, polling: 250 });
+      } catch (error) {
+        if (!/timed out|timeout/i.test(String(error.message || error))) throw error;
+      }
+      observed = await page.evaluate(readSearch, { ...args, waiting: false });
+    }
+    Object.assign(result, observed);
+    if (['login_required', 'verification_required'].includes(result.reason)) {
+      try {
+        await task.handOff();
+        result.handed_off = true;
+      } catch {
+        result.browser_note = 'Could not confirm the Ego Browser handoff.';
+      }
+    }
+  } catch (error) {
+    result.detail = String(error.message || error).slice(0, 400);
+  }
+  return result;
+}
+"""
+
+
+def parse_args():
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser.add_argument("query", metavar="QUERY", help="one shell-quoted Reddit search query")
+    parser.add_argument("--limit", type=int, default=10, metavar="N", help="1–25 posts (default: 10)")
+    parser.add_argument("--json", "-j", action="store_true", help="emit one JSON object")
+    args = parser.parse_args()
+    args.query = args.query.strip()
+    if not 1 <= len(args.query) <= 512 or any(unicodedata.category(c) in {"Cc", "Cs"} for c in args.query):
+        parser.error("QUERY must be 1–512 characters after trimming, with no control characters")
+    if not 1 <= args.limit <= 25:
+        parser.error("--limit must be between 1 and 25")
+    return args
+
+
+def ego_round(executable, code, timeout):
+    return subprocess.run(
+        [executable, "nodejs"], input=code, capture_output=True, text=True,
+        encoding="utf-8", errors="replace", timeout=timeout, check=False,
+    )
+
+
+def run_search(args):
+    executable = shutil.which("ego-browser")
+    if not executable:
+        return {"status": "error", "reason": "browser_unavailable"}
+
+    space = "Reddit search " + uuid.uuid4().hex[:12]
+    config = {
+        "space": space,
+        "query": args.query,
+        "url": "https://www.reddit.com/search/?" + urlencode({"q": args.query, "type": "posts"}),
+        "limit": args.limit,
+    }
+    code = BROWSER_CODE + "\nconst config = " + json.dumps(config) + ";\n" + (
+        "console.log(" + json.dumps(RESULT_PREFIX) + " + JSON.stringify(await search(config)));\n"
+    )
+    failure = {"status": "error", "reason": "browser_error", "browser_space": space}
+    try:
+        proc = ego_round(executable, code, timeout=42)
+        lines = proc.stdout.split("\n") + proc.stderr.split("\n")
+        line = next((line for line in lines if line.startswith(RESULT_PREFIX)), None)
+        if proc.returncode != 0 or line is None:
+            detail = proc.stderr.strip() or proc.stdout.strip() or "No result received from ego-browser."
+            return {**failure, "detail": detail[:400]}
+        result = json.loads(line[len(RESULT_PREFIX):])
+    except (OSError, subprocess.TimeoutExpired, json.JSONDecodeError) as error:
+        return {**failure, "detail": str(error)[:400]}
+
+    if not result.get("space_created"):
+        return result
+    if result["reason"] not in FINISHED:
+        return {**result, "browser_space": space}
+
+    finish = f"const task = await useTaskSpace({json.dumps(space)});\nawait task.finish({{ keep: [] }});\n"
+    try:
+        finished = ego_round(executable, finish, timeout=12).returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        finished = False
+    if not finished:
+        result.update(browser_space=space, browser_note="Could not confirm the Ego Browser space finished.")
+    return result
+
+
+def safe_text(value):
+    # Keep page text and browser diagnostics from emitting terminal controls.
+    return re.sub(r"[\x00-\x1f\x7f-\x9f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]", " ", value)
+
+
+def main():
+    args = parse_args()
+    raw = run_search(args)
+    posts = [{key: safe_text(value) for key, value in row.items()} for row in raw.get("posts", [])]
+    result = {
+        "query": args.query, "status": raw["status"], "stop_reason": raw["reason"],
+        "scope": "first_rendered_reddit_search_batch", "limit": args.limit,
+        "returned": len(posts), "posts": posts,
+    }
+    for key in ("detail", "browser_space", "browser_note"):
+        if key in raw:
+            result[key] = safe_text(raw[key])
+    if "handed_off" in raw:
+        result["handed_off"] = raw["handed_off"]
+
+    if args.json:
+        print(json.dumps(result, ensure_ascii=False))
+    else:
+        print(f"{result['status']}: {result['stop_reason']} ({len(posts)} posts)")
+        for post in posts:
+            print(f"- {post['title']}\n  {post['url']}")
+            available = [post[key] for key in ("subreddit", "author", "time", "votes", "comments") if key in post]
+            if available:
+                print("  " + " · ".join(available))
+        for key in ("detail", "browser_space", "browser_note", "handed_off"):
+            if key in result:
+                print(f"{key}: {result[key]}")
+    return {"ok": 0, "empty": 0, "blocked": 3, "error": 1}[result["status"]]
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
