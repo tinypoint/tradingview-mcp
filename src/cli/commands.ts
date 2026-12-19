@@ -1,0 +1,22 @@
+import { CdpClient } from '../connection/cdp.js';
+import { TradingViewPage } from '../connection/tradingview.js';
+import { chartGetOhlcvInput, chartSetSymbolInput, chartSetTimeframeInput } from '../tools/chart.js';
+import { newsInstrumentInput, newsSearchInput, searchInstrumentNews, searchLoadedNews } from '../tools/news.js';
+import { CdpConnectOptionsSchema } from '../types.js';
+
+export async function runCommand(args: string[]): Promise<unknown> {
+  const [command, value, extra, ...rest] = args;
+  if (rest.length) throw new Error('Too many arguments.');
+  const opts = CdpConnectOptionsSchema.parse({host:process.env.TV_MCP_HOST ?? 'localhost', port:Number(process.env.TV_MCP_PORT ?? 9222),targetId:process.env.TV_MCP_TARGET});
+  if (command === 'news-instrument') return searchInstrumentNews(newsInstrumentInput.parse({symbol:value, ...(extra === undefined ? {} : {limit:Number(extra)})}),opts.host,opts.port);
+  if (command === 'news-search') return searchLoadedNews(newsSearchInput.parse({query:value, ...(extra === undefined ? {} : {limit:Number(extra)})}),opts.host,opts.port);
+  const client = new CdpClient(opts);
+  try {
+    const page = new TradingViewPage(client);
+    if (command === 'state' && value === undefined) return await page.getChartState();
+    if (command === 'ohlcv' && extra === undefined) return {bars:await page.getOhlcv(chartGetOhlcvInput.parse(value === undefined ? {} : {count:Number(value)}).count)};
+    if (command === 'set-symbol' && extra === undefined) return {symbol:await page.setSymbol(chartSetSymbolInput.parse({symbol:value}).symbol)};
+    if (command === 'set-timeframe' && extra === undefined) return {timeframe:await page.setTimeframe(chartSetTimeframeInput.parse({timeframe:value}).timeframe)};
+    throw new Error('Usage: state | ohlcv [count] | set-symbol SYMBOL | set-timeframe TIMEFRAME | news-instrument EXCHANGE:SYMBOL [limit] | news-search QUERY [limit]');
+  } finally { await client.close(); }
+}

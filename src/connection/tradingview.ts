@@ -156,7 +156,12 @@ export class TradingViewPage {
     const expr = `
       (() => {
         const w = window.tvWidget;
-        if (!w?.activeChart) return { error: 'tvWidget not available' };
+        if (!w?.activeChart) {
+          const widget = window._exposed_chartWidgetCollection?.activeWidget?.()?.value?.();
+          if (!widget?.setSymbol) return { error: 'Chart widget unavailable' };
+          widget.setSymbol(${escaped});
+          return { symbol: widget.getSymbol() };
+        }
         return new Promise((resolve) => {
           w.activeChart().setSymbol(${escaped}, () => {
             resolve({ symbol: w.activeChart().symbol() });
@@ -177,7 +182,12 @@ export class TradingViewPage {
     const expr = `
       (() => {
         const w = window.tvWidget;
-        if (!w?.activeChart) return { error: 'tvWidget not available' };
+        if (!w?.activeChart) {
+          const widget = window._exposed_chartWidgetCollection?.activeWidget?.()?.value?.();
+          if (!widget?.setResolution) return { error: 'Chart widget unavailable' };
+          widget.setResolution(${tvRes});
+          return { resolution: widget.getResolution() };
+        }
         w.activeChart().setResolution(${tvRes});
         return { resolution: w.activeChart().resolution() };
       })()

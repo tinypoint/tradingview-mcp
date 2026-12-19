@@ -23,6 +23,9 @@ const USAGE = `tradingview-mcp v${PACKAGE_VERSION}
 USAGE
   tradingview-mcp                start MCP server on stdio
   tradingview-mcp doctor         run setup diagnostics
+  tradingview-mcp state | ohlcv [count]
+  tradingview-mcp set-symbol SYMBOL | set-timeframe TIMEFRAME
+  tradingview-mcp news-instrument EXCHANGE:SYMBOL [limit] | news-search QUERY [limit]
   tradingview-mcp --help, -h     show this help
   tradingview-mcp --version, -v  print version
 
@@ -73,8 +76,10 @@ async function main(argv: string[]): Promise<void> {
   }
 
   if (cmd) {
-    process.stderr.write(`unknown command: ${cmd}\n\n${USAGE}`);
-    process.exit(1);
+    const { runCommand } = await import('./cli/commands.js');
+    const data = await runCommand(argv.slice(2));
+    process.stdout.write(`${JSON.stringify({ok:true, data})}\n`);
+    return;
   }
 
   // Default: start MCP server on stdio.
@@ -83,6 +88,6 @@ async function main(argv: string[]): Promise<void> {
 
 main(process.argv).catch((err: unknown) => {
   const message = err instanceof Error ? err.message : String(err);
-  process.stderr.write(`tradingview-mcp failed: ${message}\n`);
+  process.stderr.write(`${JSON.stringify({ok:false, error:message})}\n`);
   process.exit(1);
 });
