@@ -87,7 +87,7 @@ npm run build
 
 ## Agent skills
 
-- [TradingView](.agents/skills/tradingview/SKILL.md) uses the local TradingView tools.
+- [TradingView](.agents/skills/tradingview/SKILL.md) ships a standalone CLI for candles, news, fundamentals and calendars.
 - [X Search](.agents/skills/x-search/SKILL.md) searches X and reads individual posts, quotes, and optional conversation replies.
 - [Google Search](.agents/skills/google-search/SKILL.md) finds organic Google web results and reads visible text from public pages.
 - [Reddit Search](.agents/skills/reddit-search/SKILL.md) reads the first rendered batch of Reddit post search results in Ego Lite.
@@ -227,22 +227,30 @@ The default selects the only `/chart/` page, regardless of CDP listing order. If
 
 ## CLI
 
-After `npm run build`, run `node dist/index.js candles NYSE:CLF 1d 100` for OHLCV or `node dist/index.js news-filter NYSE:CLF 10` for instrument headlines. The daily TradingView skill workflows use Ego Lite and TradingView APIs. For browser commands, start Ego Lite and make `ego-browser` available on PATH.
+Copy the entire `.agents/skills/tradingview` directory to use the Skill independently. It contains `SKILL.md` and the executable `scripts/tradingview`. Run the executable from any working directory with Node.js 20+. For browser commands, start Ego Lite and make `ego-browser` available on PATH.
+
+```sh
+~/.agents/skills/tradingview/scripts/tradingview candles NYSE:CLF 1d 100
+~/.agents/skills/tradingview/scripts/tradingview news-filter NYSE:CLF 10 --json
+```
 
 `candles EXCHANGE:SYMBOL TIMEFRAME [count]` reads a temporary official TradingView public chart widget in Ego Lite. It checks the exact listing and timeframe before returning the latest loaded bars in the usual JSON envelope. The widget is independent of saved layouts. The default request is 100 bars and the accepted range is 1–5000. `loaded_count`, `count` and `range` report the snapshot's coverage. The widget may load fewer bars than requested or lack a symbol available on other TradingView surfaces. `actual.displayedSymbol` and `market_data` describe the widget's feed, session and any reported delay. A null delay means unknown, and the newest bar may still be forming.
 
-The desktop MCP server, `doctor`, `state`, `ohlcv`, `set-symbol`, `set-timeframe`, `news-instrument` and `news-search` retain their desktop CDP workflows. For example, `ohlcv` reads the current desktop chart, while `candles` takes an explicit symbol and timeframe for an independent snapshot. See the [TradingView skill](.agents/skills/tradingview/SKILL.md) for supported timeframes and output details.
+Use the repository CLI (`node dist/index.js` after `npm run build`) for MCP, `doctor` and desktop CDP commands such as `state`, `ohlcv`, `set-symbol`, `set-timeframe`, `news-instrument` and `news-search`. The repository CLI also accepts the Skill's web and API commands. See the [TradingView skill](.agents/skills/tradingview/SKILL.md) for supported timeframes and output details.
 
 ## Development
 
 ```bash
 npm install
 npm run build         # tsc to dist/
+npm run build:skill   # regenerate the standalone Skill executable
 npm run dev           # tsc --watch
 npm test              # vitest run
 npm run test:coverage # with v8 coverage report
 npm run typecheck     # tsc --noEmit
 ```
+
+After changing the web or API CLI, regenerate and commit `.agents/skills/tradingview/scripts/tradingview` alongside the source. Its header includes the project and bundled Zod licenses.
 
 The codebase has four layers:
 

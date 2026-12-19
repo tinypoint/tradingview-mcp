@@ -16,7 +16,7 @@
 
 import { startStdioServer } from './server.js';
 
-const PACKAGE_VERSION = '0.1.0';
+import { formatWebCommand, isWebCommand, PACKAGE_VERSION, reportCliError, WEB_USAGE } from './cli/web-cli.js';
 
 const USAGE = `tradingview-mcp v${PACKAGE_VERSION}
 
@@ -25,13 +25,7 @@ USAGE
   tradingview-mcp doctor         run setup diagnostics
 
 WEB AND API COMMANDS
-  tradingview-mcp candles EXCHANGE:SYMBOL TIMEFRAME [count]
-                                 read a temporary web chart in Ego Lite (JSON)
-  tradingview-mcp news-filter EXCHANGE:SYMBOL [count] [--json|-j]
-  tradingview-mcp news-story ID [--json|-j]
-  tradingview-mcp fundamentals EXCHANGE:SYMBOL [--json|-j]
-  tradingview-mcp calendar economic [--since ISO] [--until ISO] [--json|-j]
-  tradingview-mcp calendar earnings EXCHANGE:SYMBOL [--json|-j]
+${WEB_USAGE}
 
 DESKTOP COMPATIBILITY COMMANDS
   tradingview-mcp state | ohlcv [count]
@@ -89,15 +83,13 @@ async function main(argv: string[]): Promise<void> {
   }
 
   if (cmd) {
-    const { runCommand } = await import('./cli/commands.js');
-    const isNews = cmd === 'news-filter' || cmd === 'news-story' || cmd === 'fundamentals' || cmd === 'calendar';
-    const json = isNews && argv.slice(3).some(a => a === '--json' || a === '-j');
-    const args = isNews ? argv.slice(2).filter(a => a !== '--json' && a !== '-j') : argv.slice(2);
-    const data = await runCommand(args);
-    if (!isNews || json) process.stdout.write(`${JSON.stringify({ok:true, data})}\n`);
-    else if (cmd === 'calendar' && argv[3] === 'economic') { const { formatEconomic } = await import('./cli/economic-calendar.js'); process.stdout.write(formatEconomic(data)); }
-    else if (cmd === 'fundamentals' || cmd === 'calendar') { const { formatData } = await import('./cli/fundamentals.js'); process.stdout.write(formatData(cmd, data)); }
-    else { const { formatNews } = await import('./cli/news-format.js'); process.stdout.write(formatNews(cmd, data)); }
+    if (isWebCommand(cmd)) {
+      process.stdout.write(await formatWebCommand(argv.slice(2)));
+    } else {
+      const { runCommand } = await import('./cli/commands.js');
+      const data = await runCommand(argv.slice(2));
+      process.stdout.write(JSON.stringify({ok: true, data}) + '\n');
+    }
     return;
   }
 
@@ -105,8 +97,4 @@ async function main(argv: string[]): Promise<void> {
   await startStdioServer(readEnvConfig());
 }
 
-main(process.argv).catch((err: unknown) => {
-  const message = err instanceof Error ? err.message : String(err);
-  process.stderr.write(`${JSON.stringify({ok:false, error:message})}\n`);
-  process.exit(1);
-});
+main(process.argv).catch(reportCliError);

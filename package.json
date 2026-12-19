@@ -16,6 +16,7 @@
   ],
   "scripts": {
     "build": "tsc",
+    "build:skill": "node scripts/build-tradingview-skill.mjs",
     "dev": "tsc --watch",
     "start": "node dist/index.js",
     "test": "vitest run",
@@ -56,6 +57,7 @@
     "@types/chrome-remote-interface": "^0.31.14",
     "@types/node": "^22.10.0",
     "@vitest/coverage-v8": "^2.1.8",
+    "esbuild": "0.21.5",
     "typescript": "^5.7.2",
     "vitest": "^2.1.8"
   },
