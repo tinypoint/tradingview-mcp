@@ -27,7 +27,8 @@ USAGE
   tradingview-mcp news-filter EXCHANGE:SYMBOL [count] [--json|-j]
   tradingview-mcp news-story ID [--desktop] [--json|-j]
   tradingview-mcp fundamentals EXCHANGE:SYMBOL [--json|-j]
-  tradingview-mcp calendar EXCHANGE:SYMBOL [--json|-j]
+  tradingview-mcp calendar economic [--since ISO] [--until ISO] [--json|-j]
+  tradingview-mcp calendar earnings EXCHANGE:SYMBOL [--json|-j]
   tradingview-mcp state | ohlcv [count]
   tradingview-mcp set-symbol SYMBOL | set-timeframe TIMEFRAME
   tradingview-mcp news-instrument EXCHANGE:SYMBOL [limit] | news-search QUERY [limit]
@@ -87,6 +88,7 @@ async function main(argv: string[]): Promise<void> {
     const args = isNews ? argv.slice(2).filter(a => a !== '--json' && a !== '-j') : argv.slice(2);
     const data = await runCommand(args);
     if (!isNews || json) process.stdout.write(`${JSON.stringify({ok:true, data})}\n`);
+    else if (cmd === 'calendar' && argv[3] === 'economic') { const { formatEconomic } = await import('./cli/economic-calendar.js'); process.stdout.write(formatEconomic(data)); }
     else if (cmd === 'fundamentals' || cmd === 'calendar') { const { formatData } = await import('./cli/fundamentals.js'); process.stdout.write(formatData(cmd, data)); }
     else { const { formatNews } = await import('./cli/news-format.js'); process.stdout.write(formatNews(cmd, data)); }
     return;

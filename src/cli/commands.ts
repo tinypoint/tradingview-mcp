@@ -1,5 +1,6 @@
 import { listNews, getStory } from './news-api.js';
 import { fundamentals, calendar } from './fundamentals.js';
+import { economicCalendar } from './economic-calendar.js';
 import { candles } from './candles.js';
 import { CdpClient } from '../connection/cdp.js';
 import { TradingViewPage } from '../connection/tradingview.js';
@@ -9,11 +10,22 @@ import { CdpConnectOptionsSchema } from '../types.js';
 
 export async function runCommand(args: string[]): Promise<unknown> {
   const [command, value, extra, ...rest] = args;
-  if (command !== 'candles' && command !== 'news-filter' && command !== 'news-story' && rest.length) throw new Error('Too many arguments.');
+  if (command !== 'candles' && command !== 'news-filter' && command !== 'news-story' && command !== 'calendar' && rest.length) throw new Error('Too many arguments.');
   const opts = CdpConnectOptionsSchema.parse({host:process.env.TV_MCP_HOST ?? 'localhost', port:Number(process.env.TV_MCP_PORT ?? 9222),targetId:process.env.TV_MCP_TARGET});
-  if (command === 'fundamentals' || command === 'calendar') {
-    if (!value || extra !== undefined) throw new Error(`Usage: ${command} EXCHANGE:SYMBOL [--json|-j]`);
-    return command === 'fundamentals' ? fundamentals(value) : calendar(value);
+  if (command === 'fundamentals') {
+    if (!value || extra !== undefined) throw new Error('Usage: fundamentals EXCHANGE:SYMBOL [--json|-j]');
+    return fundamentals(value);
+  }
+  if (command === 'calendar') {
+    if (value === 'economic') {
+      let since:string|undefined,until:string|undefined;
+      for(let i=2;i<args.length;i++){const flag=args[i]!;if(flag!=='--since'&&flag!=='--until')throw new Error('Usage: calendar economic [--since ISO] [--until ISO] [--json|-j]');const v=args[++i];if(!v)throw new Error(`Missing value for ${flag}`);if(flag==='--since')since=v;else until=v;}
+      return economicCalendar(opts.host,opts.port,since,until);
+    }
+    if (value === 'earnings') {if(!extra || rest.length) throw new Error('Usage: calendar earnings EXCHANGE:SYMBOL [--json|-j]');return calendar(extra);}
+    if(value === 'dividends' || value === 'ipo')throw new Error('This calendar type is visible in TradingView Desktop but has not yet been implemented.');
+    if(value && !extra) return calendar(value);
+    throw new Error('Usage: calendar economic [--since ISO] [--until ISO] | calendar earnings EXCHANGE:SYMBOL');
   }
   if (command === 'news-filter' || command === 'news-story') {
     const raw=args.slice(1);
