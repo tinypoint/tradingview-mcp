@@ -1,3 +1,4 @@
+import { candles } from './candles.js';
 import { CdpClient } from '../connection/cdp.js';
 import { TradingViewPage } from '../connection/tradingview.js';
 import { chartGetOhlcvInput, chartSetSymbolInput, chartSetTimeframeInput } from '../tools/chart.js';
@@ -6,13 +7,15 @@ import { CdpConnectOptionsSchema } from '../types.js';
 
 export async function runCommand(args: string[]): Promise<unknown> {
   const [command, value, extra, ...rest] = args;
-  if (rest.length) throw new Error('Too many arguments.');
+  if (command !== 'candles' && command !== 'news-filter' && rest.length) throw new Error('Too many arguments.');
   const opts = CdpConnectOptionsSchema.parse({host:process.env.TV_MCP_HOST ?? 'localhost', port:Number(process.env.TV_MCP_PORT ?? 9222),targetId:process.env.TV_MCP_TARGET});
+  if (command === 'news-filter') { if(rest.length>1) throw new Error('Too many arguments.'); return searchInstrumentNews(newsInstrumentInput.parse({symbol:value, keyword:extra ?? '', ...(rest[0] === undefined ? {} : {limit:Number(rest[0])})}),opts.host,opts.port); }
   if (command === 'news-instrument') return searchInstrumentNews(newsInstrumentInput.parse({symbol:value, ...(extra === undefined ? {} : {limit:Number(extra)})}),opts.host,opts.port);
   if (command === 'news-search') return searchLoadedNews(newsSearchInput.parse({query:value, ...(extra === undefined ? {} : {limit:Number(extra)})}),opts.host,opts.port);
   const client = new CdpClient(opts);
   try {
     const page = new TradingViewPage(client);
+    if (command === 'candles') { if(rest.length>1) throw new Error('Too many arguments.'); return await candles(client,{symbol:value,timeframe:extra,...(rest[0] === undefined ? {} : {count:Number(rest[0])})}); }
     if (command === 'state' && value === undefined) return await page.getChartState();
     if (command === 'ohlcv' && extra === undefined) return {bars:await page.getOhlcv(chartGetOhlcvInput.parse(value === undefined ? {} : {count:Number(value)}).count)};
     if (command === 'set-symbol' && extra === undefined) return {symbol:await page.setSymbol(chartSetSymbolInput.parse({symbol:value}).symbol)};

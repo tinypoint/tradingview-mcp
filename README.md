@@ -196,7 +196,7 @@ The default selects the only `/chart/` page, regardless of CDP listing order. If
 
 ## CLI
 
-After `npm run build`, run `node dist/index.js state`, `ohlcv 100`, `news-instrument NYSE:CLF 20`, or `news-search QUERY 10`. `set-symbol NASDAQ:AAPL` and `set-timeframe 1d` change the chart. Results are JSON on stdout and errors JSON on stderr; `doctor` remains human-readable. Instrument news changes the news tab filter. Chart mutation depends on undocumented TradingView internals.
+After `npm run build`, use `node dist/index.js candles NYSE:CLF 1d 100` for validated chart bars or `node dist/index.js news-filter NYSE:CLF steel 10` for filtered headlines. The former changes the chart; the latter changes the news tab and scans up to 12 rendered pages. You can also run `node dist/index.js state`, `ohlcv 100`, `news-instrument NYSE:CLF 20`, or `news-search QUERY 10`. `set-symbol NASDAQ:AAPL` and `set-timeframe 1d` change the chart. Results are JSON on stdout and errors JSON on stderr; `doctor` remains human-readable. Instrument news changes the news tab filter. Chart mutation depends on undocumented TradingView internals.
 
 ## Development
 

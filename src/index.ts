@@ -23,6 +23,8 @@ const USAGE = `tradingview-mcp v${PACKAGE_VERSION}
 USAGE
   tradingview-mcp                start MCP server on stdio
   tradingview-mcp doctor         run setup diagnostics
+  tradingview-mcp candles EXCHANGE:SYMBOL TIMEFRAME [count]
+  tradingview-mcp news-filter EXCHANGE:SYMBOL KEYWORD [count]
   tradingview-mcp state | ohlcv [count]
   tradingview-mcp set-symbol SYMBOL | set-timeframe TIMEFRAME
   tradingview-mcp news-instrument EXCHANGE:SYMBOL [limit] | news-search QUERY [limit]

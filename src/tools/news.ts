@@ -37,7 +37,8 @@ export async function searchLoadedNews(input: z.infer<typeof newsSearchInput>, h
 
 export const newsInstrumentInput = z.object({
   symbol: z.string().trim().regex(/^[A-Za-z0-9_]+:[A-Za-z0-9.!_-]+$/).max(60).describe('TradingView exchange-qualified symbol, e.g. NYSE:CLF.'),
-  limit: z.number().int().min(1).max(50).default(20),
+  limit: z.number().int().min(1).max(50).default(10),
+  keyword: z.string().trim().max(100).default(''),
 }).strict();
 
 /** Navigate the existing news tab to a symbol filter, then collect bounded virtualized cards. */
@@ -57,6 +58,7 @@ export async function searchInstrumentNews(input: z.infer<typeof newsInstrumentI
     const expression = `(async () => {
       const expected = ${JSON.stringify(input.symbol.toUpperCase())};
       const limit = ${input.limit};
+      const keyword = ${JSON.stringify(input.keyword.toLocaleLowerCase())};
       if (new URL(location.href).searchParams.get('symbol') !== expected) return {error:'News filter URL does not match requested symbol.'};
       const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
       for (let i=0; i<40 && !document.querySelector('[data-qa-id="news-headline-card"]'); i++) await wait(250);
@@ -68,7 +70,7 @@ export async function searchInstrumentNews(input: z.infer<typeof newsInstrumentI
       const original = scroller.scrollTop, found = new Map();
       try {
         scroller.scrollTop = 0; await wait(350);
-        for (let step=0; step<12 && found.size<limit; step++) {
+        for (let step=0; step<12; step++) {
           const cards = [...document.querySelectorAll('article[data-qa-id="news-headline-card"]')];
           for (const card of cards) {
             const a=card.closest('a[href]'), title=card.querySelector('[data-qa-id="news-headline-title"]')?.textContent?.trim();
@@ -77,11 +79,12 @@ export async function searchInstrumentNews(input: z.infer<typeof newsInstrumentI
             const provider=card.querySelector('[class*="provider-"]')?.textContent?.trim() || null;
             found.set(a.href, {title:title.slice(0,300),url:a.href.slice(0,2048),provider:provider?.slice(0,100)||null,time:time?.slice(0,100)||null});
           }
-          if (found.size>=limit || scroller.scrollTop+scroller.clientHeight>=scroller.scrollHeight-2) break;
+          if (scroller.scrollTop+scroller.clientHeight>=scroller.scrollHeight-2) break;
           scroller.scrollTop += Math.max(200, scroller.clientHeight * 0.8); await wait(400);
         }
       } finally { scroller.scrollTop = original; }
-      return {scope:'instrument_filtered_rendered_pages',symbol:expected,items:[...found.values()].slice(0,limit),complete:false};
+      const matches = [...found.values()].filter(item => item.title.toLocaleLowerCase().includes(keyword));
+      return {scope:'instrument_filtered_rendered_pages',symbol:expected,keyword,scanned:found.size,items:matches.slice(0,limit),complete:false};
     })()`;
     const result = await client.Runtime.evaluate({expression, returnByValue:true, awaitPromise:true});
     if (result.exceptionDetails) throw new Error('Unable to read instrument news.');

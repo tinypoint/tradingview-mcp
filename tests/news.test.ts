@@ -25,12 +25,12 @@ describe('news search', () => {
 
 describe('instrument news', () => {
   test('requires an exchange-qualified symbol and limits the count', () => {
-    expect(newsInstrumentInput.parse({symbol:'NYSE:CLF'})).toEqual({symbol:'NYSE:CLF',limit:20});
+    expect(newsInstrumentInput.parse({symbol:'NYSE:CLF'})).toEqual({symbol:'NYSE:CLF',limit:10,keyword:''});
     expect(newsInstrumentInput.safeParse({symbol:'CLF'}).success).toBe(false);
     expect(newsInstrumentInput.safeParse({symbol:'NYSE:CLF',limit:51}).success).toBe(false);
   });
   test('rejects ambiguous news tabs before navigation', async () => {
     vi.mocked(CDP.List).mockResolvedValueOnce([page,page] as never);
-    await expect(searchInstrumentNews({symbol:'NYSE:CLF',limit:10},'localhost',9222)).rejects.toThrow('Multiple news-flow');
+    await expect(searchInstrumentNews({symbol:'NYSE:CLF',limit:10,keyword:''},'localhost',9222)).rejects.toThrow('Multiple news-flow');
   });
 });
