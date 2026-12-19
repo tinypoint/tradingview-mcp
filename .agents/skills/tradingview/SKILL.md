@@ -28,7 +28,7 @@ node dist/index.js news-filter NYSE:CLF 10 --json
 node dist/index.js news-story tradingview:9c5dd7fe20659:0 -j
 ```
 
-Use each result's ID with `news-story ID`; this distinguishes body, summary and restricted/unavailable content. Never describe a summary as the full article; even the provided body may be incomplete. For story only, `--desktop` uses the existing TradingView news page context and requires exactly one news page. Anonymous access is otherwise used.
+Use each result's ID with `news-story ID`; this distinguishes the API body, summary and restricted/unavailable content. Never describe a summary as the full article; even the provided body may be incomplete. Anonymous access is the default. With `--desktop`, the command also opens a temporary TradingView article tab in the existing desktop session, reads only rendered paragraphs that pass visibility and access-prompt checks, then closes the tab and restores the previously active tab when still appropriate. Exactly one news page and one TradingView window are required. API `access`, `paywall` and `permission` remain separate from `page_access` and `page_body`: a normal visible article page may differ from the API. The page body is not guaranteed complete; if the page shows a restriction or hidden/partial paragraphs it is withheld, and if loading or access cannot be established it is unavailable. The command may briefly display an extra tab; do not use it while modifying tabs. If automatic identification or cleanup fails, inspect the desktop before retrying.
 
 ## Fundamentals and events
 

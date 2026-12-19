@@ -1,4 +1,5 @@
 import CDP from 'chrome-remote-interface';
+import { readDesktopStory } from './desktop-story.js';
 import { z } from 'zod';
 import { classifyTarget, type CdpTarget } from '../connection/cdp.js';
 
@@ -28,5 +29,5 @@ export function parseStory(j:any) {
   return {id:j.id??null,title:j.title??null,published:typeof j.published==='number'?new Date(j.published*1000).toISOString():null,provider:j.provider?.name??null,paywall:j.paywall??null,permission:j.permission??null,access:restricted?'restricted':text?'provided_body':'no_body',body:restricted?null:(text||null),summary:typeof j.short_description==='string'?j.short_description.slice(0,3000):null,body_may_be_incomplete:true};
 }
 export async function getStory(id:string,desktop:boolean,host:string,port:number) {
-  z.string().min(1).max(250).regex(/^[\w:.,-]+$/).parse(id);const u=new URL('https://news-mediator.tradingview.com/public/news/v1/story');for(const [k,v] of Object.entries({id,lang:'en',user_prostatus:'non_pro'}))u.searchParams.set(k,v);const j=await getJson(u,desktop,host,port);if(!j||typeof j!=='object'||!j.id)throw new Error('Unexpected story response.');return {...parseStory(j),auth:desktop?'desktop':'anonymous'};
+  z.string().min(1).max(250).regex(/^[\w:.,-]+$/).parse(id);const u=new URL('https://news-mediator.tradingview.com/public/news/v1/story');for(const [k,v] of Object.entries({id,lang:'en',user_prostatus:'non_pro'}))u.searchParams.set(k,v);const j=await getJson(u,desktop,host,port);if(!j||typeof j!=='object'||j.id!==id)throw new Error('Unexpected story response or mismatched article ID.');const parsed=parseStory(j);if(!desktop)return {...parsed,auth:'anonymous'};const page=await readDesktopStory(j.story_path,host,port);return {...parsed,auth:'desktop',...page};
 }
