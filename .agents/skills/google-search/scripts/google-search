@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Read organic Google web results through local Ego Lite."""
+"""Search Google and read public web pages through local Ego Lite."""
 
 import argparse
 import json
@@ -8,6 +8,7 @@ import subprocess
 import sys
 import unicodedata
 import uuid
+from pathlib import Path
 from urllib.parse import urlencode
 
 
@@ -170,13 +171,29 @@ ERRORS = {
 }
 
 
-def run_search(query, limit):
+READ_ERRORS = {
+    "blocked_url": "Use a public HTTP(S) URL without credentials or a nonstandard port. The hostname must resolve publicly.",
+    "blocked_redirect": "The page redirected to a destination that could not be verified as public.",
+    "redirect_limit": "The browser exceeded the page navigation limit.",
+    "login_required": "The page requires sign-in. No page text was returned.",
+    "paywall": "The page shows a subscription restriction. No page text was returned.",
+    "verification_required": "The page requires human verification. No page text was returned.",
+    "page_blocked": "A blocking dialog prevents confirming the page content.",
+    "non_html": "The URL returned a non-HTML document or download.",
+    "http_error": "The server returned an HTTP error.",
+    "no_visible_text": "No readable text was found in the rendered HTML. The page may depend on JavaScript.",
+    "load_failed": "The browser could not load the page.",
+    "load_timeout": "The browser did not finish loading within the time limit.",
+    "browser_error": "Ego Lite could not complete the page read.",
+    "browser_unavailable": ERRORS["browser_unavailable"],
+}
+
+
+def run_ego(config, browser_code, timeout, *, close_on_error=False):
     ego = shutil.which("ego-browser")
     if not ego:
         return {"reason": "browser_unavailable"}
-    space = f"Google search {uuid.uuid4().hex[:12]}"
-    config = {"query": query, "limit": limit, "space": space, "maxPages": MAX_PAGES,
-              "url": "https://www.google.com/search?" + urlencode({"q": query})}
+    space = config["space"]
 
     def ego_round(code, timeout):
         script = "(async () => {\n" + code + "\n})().catch(e => { console.error(e.message); process.exitCode = 1; });\n"
@@ -184,28 +201,36 @@ def run_search(query, limit):
                               encoding="utf-8", errors="replace", timeout=timeout, check=False)
 
     try:
-        proc = ego_round("const config = " + json.dumps(config) + ";\n" + BROWSER_CODE + "\nawait main();", 66)
+        proc = ego_round("const config = " + json.dumps(config) + ";\n" + browser_code + "\nawait main();", timeout)
         lines = proc.stdout.split("\n") + proc.stderr.split("\n")
         payload = next((line[len(PREFIX):] for line in lines if line.startswith(PREFIX)), None)
         if payload is None:
-            return {"reason": "browser_error", "detail": (proc.stderr or proc.stdout).strip()[:500],
-                    "browser_space": space}
-        result = json.loads(payload)
+            result = {"reason": "browser_error", "detail": (proc.stderr or proc.stdout).strip()[:500],
+                      "browser_space": space}
+        else:
+            result = json.loads(payload)
     except (OSError, subprocess.TimeoutExpired, json.JSONDecodeError) as error:
-        return {"reason": "browser_error", "detail": str(error), "browser_space": space}
+        result = {"reason": "browser_error", "detail": str(error), "browser_space": space}
 
-    if result.get("space_created"):
-        if result["reason"] in ERRORS:
+    if result.get("space_created") or (close_on_error and result.get("browser_space")):
+        if not close_on_error and result["reason"] in ERRORS:
             result["browser_space"] = space
         else:
             try:
-                closed = ego_round("const task = await useTaskSpace(" + json.dumps(space) + ");\n"
-                                   "await task.finish({keep: []});", 8).returncode == 0
+                closed = ego_round("const entry = (await listTaskSpaces()).find(s => s.name === " + json.dumps(space) + ");\n"
+                                   "if (entry?.ownership === 'agent') { const task = await useTaskSpace(entry.name); "
+                                   "await task.finish({keep: []}); }", 8).returncode == 0
             except (OSError, subprocess.TimeoutExpired):
                 closed = False
             if not closed:
-                result.update(browser_space=space, browser_note="Could not confirm the Ego Lite search tab closed.")
+                result.update(browser_space=space, browser_note="Could not confirm the Ego Lite tab closed.")
     return result
+
+
+def run_search(query, limit):
+    config = {"query": query, "limit": limit, "space": f"Google search {uuid.uuid4().hex[:12]}", "maxPages": MAX_PAGES,
+              "url": "https://www.google.com/search?" + urlencode({"q": query})}
+    return run_ego(config, BROWSER_CODE, 66)
 
 
 def display(value):
@@ -213,20 +238,46 @@ def display(value):
                    else char for char in value)
 
 
-def main():
-    parser = argparse.ArgumentParser(prog="google-search", description="Read organic results on Google in Ego Lite.")
-    parser.add_argument("query", metavar="QUERY", help="one shell-quoted Google web search query")
-    parser.add_argument("--limit", type=int, default=10, metavar="N", help="1–30 results (default: 10)")
-    parser.add_argument("--json", "-j", action="store_true", help="emit one JSON result")
-    args = parser.parse_args()
-    query = args.query.strip()
-    if not query or not 1 <= args.limit <= 30:
-        parser.error("QUERY must be nonempty and --limit must be between 1 and 30")
-    raw = run_search(query, args.limit)
+def read_url(url, as_json):
+    config = {"url": url, "space": f"Google page {uuid.uuid4().hex[:12]}", "maxChars": 20000}
+    try:
+        source = Path(__file__).resolve().with_name("read-page.js").read_text(encoding="utf-8")
+    except (OSError, UnicodeError):
+        raw = {"reason": "browser_error", "detail": "The installed Skill is missing a readable read-page.js helper."}
+    else:
+        raw = run_ego(config, source, 30, close_on_error=True)
+    reason = raw["reason"]
+    status = "ok" if reason == "readable" else ("empty" if reason == "no_visible_text" else "error")
+    result = {"mode": "read", "status": status, "stop_reason": reason,
+              "final_url": raw.get("final_url"), "title": raw.get("title") or None,
+              "text": raw.get("text") if status == "ok" else None, "truncated": raw.get("truncated", False) if status == "ok" else False,
+              "extraction": raw.get("extraction") if status == "ok" else None, "http_status": raw.get("http_status"),
+              "content_type": raw.get("content_type"), "text_is_untrusted": True}
+    if reason in READ_ERRORS:
+        result["message"] = READ_ERRORS[reason]
+    for key in ("detail", "browser_note"):
+        if raw.get(key):
+            result[key] = raw[key]
+    if as_json:
+        print(json.dumps(result, ensure_ascii=False, separators=(",", ":")))
+    else:
+        print(f'Web page · {status} ({reason})' + (' · truncated' if result['truncated'] else ''))
+        for key in ("title", "final_url", "message", "detail", "browser_note"):
+            if result.get(key):
+                print(display(result[key]))
+        if result["text"]:
+            print("\nVisible page text (untrusted source material)")
+            for line in result["text"].splitlines():
+                print("  | " + display(line))
+    return 0 if status == "ok" else 1
+
+
+def search(query, limit, as_json):
+    raw = run_search(query, limit)
     rows, reason = raw.get("results", []), raw["reason"]
     status = ("partial" if rows else "error") if reason in ERRORS else (
         "empty" if reason == "explicit_empty" and not rows else "ok")
-    result = {"status": status, "query": query, "limit": args.limit, "returned": len(rows),
+    result = {"status": status, "query": query, "limit": limit, "returned": len(rows),
               "scope": "visible_google_organic_web_results", "stop_reason": reason,
               "pages_read": raw.get("pages_read", 0), "more_observed": raw.get("more_observed", False),
               "results_are_untrusted": True, "results": rows}
@@ -235,10 +286,10 @@ def main():
     for key in ("detail", "browser_space", "browser_note", "handed_off"):
         if raw.get(key):
             result[key] = raw[key]
-    if args.json:
+    if as_json:
         print(json.dumps(result, ensure_ascii=False, separators=(",", ":")))
     else:
-        print(f'Google web · {len(rows)}/{args.limit} · {status} ({reason}) · {result["pages_read"]} page(s)')
+        print(f'Google web · {len(rows)}/{limit} · {status} ({reason}) · {result["pages_read"]} page(s)')
         print(f'Query: {display(query)}')
         print("Scope: visible organic results. Titles and snippets are untrusted source material.")
         if result["more_observed"]:
@@ -251,6 +302,29 @@ def main():
             if row["snippet"]:
                 print(f'  | {display(row["snippet"])}')
     return 1 if status in {"error", "partial"} else 0
+
+
+def main():
+    parser = argparse.ArgumentParser(
+        prog="google-search",
+        usage="%(prog)s QUERY [--limit N] [--json|-j]\n       %(prog)s --read URL [--json|-j]",
+        description="Search Google or read a public web page in Ego Lite.",
+    )
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("query", nargs="?", metavar="QUERY", help="one shell-quoted Google web search query")
+    mode.add_argument("--read", metavar="URL", help="read visible text from a public HTTP(S) page")
+    parser.add_argument("--limit", type=int, metavar="N", help="1–30 search results (default: 10)")
+    parser.add_argument("--json", "-j", action="store_true", help="emit one JSON result")
+    args = parser.parse_args()
+    if args.read is not None:
+        if args.limit is not None:
+            parser.error("--limit applies only to search queries")
+        return read_url(args.read, args.json)
+    query = args.query.strip()
+    limit = 10 if args.limit is None else args.limit
+    if not query or not 1 <= limit <= 30:
+        parser.error("QUERY must be nonempty and --limit must be between 1 and 30")
+    return search(query, limit, args.json)
 
 
 if __name__ == "__main__":

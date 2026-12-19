@@ -87,7 +87,7 @@ npm run build
 
 - [TradingView](.agents/skills/tradingview/SKILL.md) uses the local TradingView tools.
 - [X Search](.agents/skills/x-search/SKILL.md) searches X and reads individual posts, quotes, and optional conversation replies.
-- [Google Search](.agents/skills/google-search/SKILL.md) reads organic Google web results.
+- [Google Search](.agents/skills/google-search/SKILL.md) finds organic Google web results and reads visible text from public pages.
 
 To use the skills across projects, run the commands you need from the repository root. If a skill is already installed, review that copy before replacing it.
 
@@ -99,6 +99,14 @@ ln -s "$PWD/.agents/skills/google-search" "$HOME/.agents/skills/google-search"
 ```
 
 The search commands use Python 3 and a running Ego Lite session with `ego-browser` on PATH. X uses your existing login. Start a new agent session if the skills list was already loaded.
+
+To read a Google result, pass its original URL to the same command. Use `--json` or `-j` for structured output.
+
+```sh
+~/.agents/skills/google-search/scripts/google-search --read 'https://docs.python.org/3/library/pathlib.html'
+```
+
+The reader accepts public HTTP(S) URLs on standard ports and checks redirect destinations. It extracts up to 20,000 characters of rendered HTML text with site JavaScript disabled. Pages that depend on scripts may be incomplete or empty. A detected sign-in, subscription, or verification prompt returns a status with no page text.
 
 ## Setup — three steps
 
