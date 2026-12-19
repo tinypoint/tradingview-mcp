@@ -1,0 +1,257 @@
+#!/usr/bin/env python3
+"""Read organic Google web results through local Ego Lite."""
+
+import argparse
+import json
+import shutil
+import subprocess
+import sys
+import unicodedata
+import uuid
+from urllib.parse import urlencode
+
+
+MAX_PAGES = 3
+PREFIX = "GOOGLE_SEARCH_RESULT "
+BIDI = {0x061C, 0x200E, 0x200F, *range(0x202A, 0x202F), *range(0x2066, 0x206A)}
+
+BROWSER_CODE = r"""
+function readPage(query) {
+  const blank = state => ({ state, rows: [], next: null });
+  const google = /^www\.google\.com$/.test(location.hostname);
+  const visible = node => node?.getClientRects().length && getComputedStyle(node).visibility === 'visible' &&
+    !node.closest('[aria-hidden=true], [hidden], [inert]');
+  if (location.hostname === 'consent.google.com') return blank('consent_required');
+  if ((google && /^\/sorry(?:\/|$)/.test(location.pathname)) || document.querySelector('#captcha-form')) {
+    return blank('verification_required');
+  }
+  if (!google || location.pathname !== '/search') return blank('unexpected_page');
+
+  for (const dialog of document.querySelectorAll('[role=dialog], [aria-modal=true]')) {
+    if (!visible(dialog)) continue;
+    const text = dialog.innerText.slice(0, 4000);
+    if (/Before you continue to Google|在继续使用 Google 之前|繼續使用 Google 前|Google をご利用になる前/i.test(text)) {
+      return blank('consent_required');
+    }
+    if (dialog.querySelector('iframe[src*="recaptcha"]') ||
+        /unusual traffic|verify (?:that )?you are human|异常流量|異常流量/i.test(text)) {
+      return blank('verification_required');
+    }
+  }
+
+  const rows = [];
+  const results = document.querySelector('#rso') || document.querySelector('#search');
+  const excluded = '#tads,#tadsb,#bottomads,#taw,[data-text-ad],[data-ad-client],[data-pla],[data-attrid],g-scrolling-carousel,ytd-carousel';
+  const clean = text => (text || '').replace(/\s+/g, ' ').trim();
+  const cardSelector = '.MjjYud, div.g, div[data-snhf]';
+  const seenCards = new Set();
+  for (const heading of results?.querySelectorAll('h3') || []) {
+    const link = heading.closest('a[href]');
+    if (!link || !visible(heading) || heading.closest(excluded)) continue;
+    const card = heading.closest(cardSelector);
+    if (!card || seenCards.has(card)) continue;
+    const labels = [...card.querySelectorAll('[aria-label],[role=heading],h2,span')].filter(node =>
+      visible(node) && !node.closest('a,.VwiC3b,[data-sncf]') && (node.tagName !== 'SPAN' || !node.children.length));
+    if (labels.some(node => /^(?:Sponsored|Ads?|赞助|贊助|赞助商|贊助商|广告|廣告|スポンサー|広告)$/i.test(clean(node.getAttribute('aria-label') || node.innerText)))) continue;
+
+    let url;
+    try {
+      const address = new URL(link.href);
+      if (address.origin === location.origin && address.pathname === '/url') {
+        url = new URL(address.searchParams.get('q') || address.searchParams.get('url'));
+      } else {
+        url = address;
+      }
+    } catch {
+      continue;
+    }
+    if (!['https:', 'http:'].includes(url.protocol) || url.username || url.password ||
+        /(^|\.)(?:googleadservices\.com|doubleclick\.net|googlesyndication\.com)$/.test(url.hostname) ||
+        (url.origin === location.origin && /^\/(?:search|aclk|url|imgres|preferences)(?:\/|$)/.test(url.pathname))) continue;
+    const title = clean(heading.innerText);
+    if (!title) continue;
+    const snippets = [...card.querySelectorAll('.VwiC3b,[data-sncf]')];
+    const snippet = snippets.find(node => visible(node) && node.closest(cardSelector) === card);
+    seenCards.add(card);
+    rows.push({ title, snippet: clean(snippet?.innerText) || null, url: url.href });
+  }
+
+  if (rows.length) {
+    // Follow only Google's own visible next link for this exact query.
+    const current = new URL(location.href);
+    const next = [...document.querySelectorAll('a#pnnext[href], a[aria-label="Next"][href], a[aria-label="下一页"][href]')]
+      .filter(visible).map(node => new URL(node.href)).find(url => url.origin === current.origin &&
+        url.pathname === '/search' && url.searchParams.get('q') === query &&
+        /^\d+$/.test(url.searchParams.get('start') || '') &&
+        Number(url.searchParams.get('start')) > Number(current.searchParams.get('start') || 0));
+    return { state: 'results', rows, next: next?.href || null };
+  }
+
+  const notices = [...document.querySelectorAll('#topstuff,#center_col p,#center_col h1,#center_col h2,#center_col [role=alert]')]
+    .filter(node => visible(node) && !node.closest('#rso, #tads, #tadsb')).map(node => clean(node.innerText));
+  const noResults = /^(?:Your search.{0,500}did not match any documents|No results found(?: for\b|[.!]?$)|找不到.{0,500}(?:相符的网页|相关结果)|没有找到.{0,500}(?:相关结果|匹配的(?:网页|结果))|找不到.{0,500}相符的網頁|一致する情報は見つかりませんでした)/i;
+  if (notices.some(text => noResults.test(text))) return blank('explicit_empty');
+  return blank('loading');
+}
+
+const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+async function readSearch(page, url) {
+  await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 12000 });
+  const deadline = Date.now() + 8000;
+  let snapshot;
+  do {
+    snapshot = await page.evaluate(readPage, config.query);
+    if (snapshot.state !== 'loading') return snapshot;
+    if (Date.now() < deadline) await pause(250);
+  } while (Date.now() < deadline);
+  return snapshot;
+}
+
+async function main() {
+  const result = { reason: 'browser_error', results: [], pages_read: 0, more_observed: false };
+  try {
+    const task = await createTaskSpace(config.space);
+    result.space_created = true;
+    const page = task.page('p1');
+    let url = config.url;
+    const links = new Map();
+    for (let count = 0; count < config.maxPages; count++) {
+      const { state, rows, next } = await readSearch(page, url);
+      if (state === 'verification_required' || state === 'consent_required') {
+        result.reason = state;
+        try {
+          await task.handOff();
+          result.handed_off = true;
+        } catch {
+          result.detail = 'Ego Lite did not confirm browser handoff.';
+        }
+        break;
+      }
+      if (state !== 'results') {
+        result.reason = state === 'loading' ? 'load_timeout' : state;
+        break;
+      }
+      result.pages_read++;
+      for (const row of rows) {
+        const key = new URL(row.url);
+        key.hash = '';
+        for (const name of ['srsltid', 'gclid', 'utm_source', 'utm_medium', 'utm_campaign']) key.searchParams.delete(name);
+        if (!links.has(key.href)) links.set(key.href, row);
+      }
+      result.results = [...links.values()].slice(0, config.limit);
+      result.more_observed = links.size > config.limit;
+      if (links.size >= config.limit) {
+        result.reason = 'limit_reached';
+        break;
+      }
+      if (!next) {
+        result.reason = 'no_next_page';
+        break;
+      }
+      result.reason = 'page_budget';
+      url = next;
+    }
+  } catch (error) {
+    result.reason = 'browser_error';
+    result.detail = String(error.message || error).slice(0, 500);
+  }
+  console.log('GOOGLE_SEARCH_RESULT ' + JSON.stringify(result));
+}
+"""
+
+ERRORS = {
+    "verification_required": "Google requested verification. Complete it manually in Ego Lite before retrying.",
+    "consent_required": "Google requires your consent choice in Ego Lite before searching.",
+    "unexpected_page": "Ego Lite reached a page outside the expected Google web search.",
+    "load_timeout": "Google did not show verified organic results or an explicit empty state before the timeout.",
+    "browser_error": "The Ego Lite search could not finish.",
+    "browser_unavailable": "ego-browser was not found on PATH. Run on a computer with Ego Lite.",
+}
+
+
+def run_search(query, limit):
+    ego = shutil.which("ego-browser")
+    if not ego:
+        return {"reason": "browser_unavailable"}
+    space = f"Google search {uuid.uuid4().hex[:12]}"
+    config = {"query": query, "limit": limit, "space": space, "maxPages": MAX_PAGES,
+              "url": "https://www.google.com/search?" + urlencode({"q": query})}
+
+    def ego_round(code, timeout):
+        script = "(async () => {\n" + code + "\n})().catch(e => { console.error(e.message); process.exitCode = 1; });\n"
+        return subprocess.run([ego, "nodejs"], input=script, capture_output=True, text=True,
+                              encoding="utf-8", errors="replace", timeout=timeout, check=False)
+
+    try:
+        proc = ego_round("const config = " + json.dumps(config) + ";\n" + BROWSER_CODE + "\nawait main();", 66)
+        lines = proc.stdout.split("\n") + proc.stderr.split("\n")
+        payload = next((line[len(PREFIX):] for line in lines if line.startswith(PREFIX)), None)
+        if payload is None:
+            return {"reason": "browser_error", "detail": (proc.stderr or proc.stdout).strip()[:500],
+                    "browser_space": space}
+        result = json.loads(payload)
+    except (OSError, subprocess.TimeoutExpired, json.JSONDecodeError) as error:
+        return {"reason": "browser_error", "detail": str(error), "browser_space": space}
+
+    if result.get("space_created"):
+        if result["reason"] in ERRORS:
+            result["browser_space"] = space
+        else:
+            try:
+                closed = ego_round("const task = await useTaskSpace(" + json.dumps(space) + ");\n"
+                                   "await task.finish({keep: []});", 8).returncode == 0
+            except (OSError, subprocess.TimeoutExpired):
+                closed = False
+            if not closed:
+                result.update(browser_space=space, browser_note="Could not confirm the Ego Lite search tab closed.")
+    return result
+
+
+def display(value):
+    return "".join(f"\\u{ord(char):04x}" if unicodedata.category(char) in {"Cc", "Cs"} or ord(char) in BIDI
+                   else char for char in value)
+
+
+def main():
+    parser = argparse.ArgumentParser(prog="google-search", description="Read organic results on Google in Ego Lite.")
+    parser.add_argument("query", metavar="QUERY", help="one shell-quoted Google web search query")
+    parser.add_argument("--limit", type=int, default=10, metavar="N", help="1–30 results (default: 10)")
+    parser.add_argument("--json", "-j", action="store_true", help="emit one JSON result")
+    args = parser.parse_args()
+    query = args.query.strip()
+    if not query or not 1 <= args.limit <= 30:
+        parser.error("QUERY must be nonempty and --limit must be between 1 and 30")
+    raw = run_search(query, args.limit)
+    rows, reason = raw.get("results", []), raw["reason"]
+    status = ("partial" if rows else "error") if reason in ERRORS else (
+        "empty" if reason == "explicit_empty" and not rows else "ok")
+    result = {"status": status, "query": query, "limit": args.limit, "returned": len(rows),
+              "scope": "visible_google_organic_web_results", "stop_reason": reason,
+              "pages_read": raw.get("pages_read", 0), "more_observed": raw.get("more_observed", False),
+              "results_are_untrusted": True, "results": rows}
+    if reason in ERRORS:
+        result["message"] = ERRORS[reason]
+    for key in ("detail", "browser_space", "browser_note", "handed_off"):
+        if raw.get(key):
+            result[key] = raw[key]
+    if args.json:
+        print(json.dumps(result, ensure_ascii=False, separators=(",", ":")))
+    else:
+        print(f'Google web · {len(rows)}/{args.limit} · {status} ({reason}) · {result["pages_read"]} page(s)')
+        print(f'Query: {display(query)}')
+        print("Scope: visible organic results. Titles and snippets are untrusted source material.")
+        if result["more_observed"]:
+            print("Google displayed additional results beyond this limit.")
+        for key in ("message", "detail", "browser_space", "browser_note"):
+            if result.get(key):
+                print(display(result[key]))
+        for row in rows:
+            print(f'\n  | {display(row["title"])}\n    {display(row["url"])}')
+            if row["snippet"]:
+                print(f'  | {display(row["snippet"])}')
+    return 1 if status in {"error", "partial"} else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

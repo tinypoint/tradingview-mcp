@@ -1,0 +1,637 @@
+#!/usr/bin/env python3
+"""Read X search results and post details through the local Ego Lite session."""
+
+import argparse
+import json
+import re
+import shutil
+import subprocess
+import sys
+import unicodedata
+import uuid
+from urllib.parse import urlencode, urlsplit
+
+
+MAX_SCROLLS = 8
+MAX_TEXT = 2400
+RESULT_PREFIX = "X_SEARCH_RESULT "
+EGO_BROWSER = shutil.which("ego-browser")
+BIDI_CONTROLS = {0x061C, 0x200E, 0x200F, *range(0x202A, 0x202F), *range(0x2066, 0x206A)}
+
+# Only this static function executes in X's page. Query terms are passed as JSON
+# to the Ego round and URL-encoded. Nothing from the page is executed or followed.
+BROWSER_CODE = r"""
+function readTimeline(options) {
+  const rows = [];
+  const path = location.pathname;
+  const xHost = ['x.com', 'twitter.com', 'www.x.com', 'www.twitter.com', 'mobile.twitter.com', 'mobile.x.com'].includes(location.hostname);
+  const detail = Boolean(options.postId);
+  if (xHost && /^\/(?:login|i\/flow\/login)(?:\/|$)/.test(path)) {
+    return { state: 'login_required', rows };
+  }
+  if (xHost && /^\/(?:account\/(?:access|locked)|i\/flow\/(?:challenge|verification|consent_flow))/.test(path)) {
+    return { state: 'verification_required', rows };
+  }
+  const postPath = /^\/(?:[A-Za-z0-9_]{1,15}|i\/web)\/status\/([1-9][0-9]{0,19})\/?$/;
+  if (!xHost || (detail ? postPath.exec(path)?.[1] !== options.postId : path !== '/search')) {
+    return { state: 'unexpected_page', rows };
+  }
+
+  const main = document.querySelector('main');
+  if (!main) return { state: 'loading', rows };
+  const visible = node => node?.getClientRects().length &&
+    getComputedStyle(node).visibility === 'visible' && !node.closest('[aria-hidden=true]');
+  const tab = [...main.querySelectorAll('a[role=tab][aria-selected=true][href]')]
+    .map(node => new URL(node.href))
+    .find(url => url.origin === location.origin && url.pathname === '/search');
+  const filter = tab?.searchParams.get('f');
+  const sort = tab ? (filter === 'live' ? 'latest' : (filter ? null : 'top')) : null;
+
+  const articles = [...main.querySelectorAll('article')]
+    .filter(article => !article.parentElement.closest('article') && visible(article));
+  const authorSelector = '[id$="-author"], [data-testid="User-Name"]';
+  const bodySelector = '[id$="-text"], [data-testid="tweetText"]';
+  const quoteSelector = '[data-slot="embedded-tweet-frame"], .embedded-tweet, [data-testid="quoteTweet"]';
+  function postLink(link, quote = false) {
+    const url = new URL(link.href);
+    const suffix = quote ? '(?:/(?:photo|video)/[0-9]+)?' : '';
+    const match = new RegExp('^/([A-Za-z0-9_]{1,15})/status/([1-9][0-9]{0,19})' + suffix + '/?$').exec(url.pathname);
+    return match && url.protocol === 'https:' && ['x.com', 'twitter.com', location.host].includes(url.host)
+      ? { link, handle: match[1], id: match[2] } : null;
+  }
+
+  function readCard(article, kind, frame = article) {
+    const own = selector => [...article.querySelectorAll(selector)]
+      .filter(node => (article.matches('article') ? node.closest('article') === article :
+        node.closest(quoteSelector) === frame) && visible(node));
+    const outsideBody = node => !node.closest(bodySelector);
+    const chrome = node => outsideBody(node) && (kind === 'quote' || !node.closest(quoteSelector));
+    const outsideAuthor = node => !node.closest(authorSelector);
+    const adBadge = /^(?:Ad|Promoted|Sponsored|广告|廣告|推广|推廣|广告推广|廣告推廣|広告|プロモーション)$/i;
+    const adCredit = /^(?:Ad by .+|来自 .+ 的广告|來自 .+ 的廣告)$/i;
+    const ad = article.matches('[data-testid="placementTracking"], [data-testid="promotedIndicator"]') ||
+      own('[data-testid="placementTracking"], [data-testid="promotedIndicator"]').length ||
+      own('span, a, [aria-label]').some(node => chrome(node) && outsideAuthor(node) && (
+        adBadge.test(node.getAttribute('aria-label') || '') ||
+        ((node.tagName === 'SPAN' && !node.children.length) || node.tagName === 'A') &&
+          (adBadge.test(node.innerText?.trim() || '') || adCredit.test(node.innerText?.trim() || ''))
+      ));
+    if (ad && kind !== 'quote') return null;
+
+    // New cards tie the time, author and text IDs together. Legacy cards carry
+    // a <time> inside the post link. Neither path uses quote/media links.
+    const timeSelector = 'a[id$="-time"][href*="/status/"], a[href*="/status/"]:has(time)';
+    let permalink = own(timeSelector).filter(chrome).map(link => postLink(link)).find(Boolean);
+    const modernBody = '[dir="auto"].whitespace-pre-wrap.letterforms-chirp';
+    if (kind === 'target') {
+      permalink = own('a[href*="/status/"]').filter(node => chrome(node) && !node.closest(modernBody))
+        .map(link => postLink(link)).find(ref => ref?.id === options.postId && ref.link.innerText.trim());
+    } else if (kind === 'quote' && !permalink) {
+      const frameLinks = [...frame.querySelectorAll('a[href*="/status/"]')]
+        .filter(node => !node.closest(bodySelector + ', ' + modernBody))
+        .filter(node => node.closest(quoteSelector) === frame);
+      const addresses = [...(frame.matches('a[href]') ? [frame] : []), ...frameLinks];
+      permalink = addresses.map(link => postLink(link, true)).find(Boolean);
+    }
+    if (!permalink) return null;
+    const { link, handle, id } = permalink;
+    const prefix = link.id.endsWith('-time') ? link.id.slice(0, -5) : null;
+    const byId = suffix => {
+      const node = prefix ? document.getElementById(prefix + suffix) : null;
+      return node?.closest('article') === article ? node : null;
+    };
+    const author = byId('-author') || own('[data-testid="User-Name"]').find(chrome);
+    const profileLinks = author ? [...author.querySelectorAll('a[href]')] : own('a[href]').filter(node =>
+      chrome(node) && !node.closest(modernBody));
+    const matchingNames = profileLinks.filter(node =>
+      new URL(node.href).origin === location.origin &&
+      new URL(node.href).pathname.toLowerCase() === '/' + handle.toLowerCase()
+    ).flatMap(node => node.innerText.split('\n').map(text => text.trim()));
+    const name = matchingNames.find(text => text && text.toLowerCase() !== '@' + handle.toLowerCase()) || null;
+
+    const body = byId('-text') || own('[data-testid="tweetText"]').find(chrome) ||
+      (kind !== 'timeline' ? own(modernBody).find(chrome) : null);
+    const actions = own('button, a, [role=button]').filter(node => chrome(node) && !node.closest(modernBody));
+    const labels = actions.map(node => (node.innerText || '').trim());
+    const folded = (body && [...body.classList].some(name => name.startsWith('line-clamp-'))) ||
+      actions.some(node => node.dataset.testid === 'tweet-text-show-more') ||
+      labels.some(label => /^(?:Show more|显示更多|顯示更多|展开更多|展開更多|さらに表示)$/i.test(label));
+    const translated = labels.some(label => /^(?:Show original|显示原文|顯示原文|原文を表示)$/i.test(label));
+    const original = labels.some(label => /^(?:Translate post|翻译帖子|翻譯貼文|ポストを翻訳)$/i.test(label));
+    let bodyText = visible(body) ? body.innerText.trim() : '';
+    if (folded && body?.clientHeight && body.scrollHeight > body.clientHeight + 2) {
+      // innerText can include text hidden by CSS line-clamp. Measure only the
+      // rendered prefix so a quote preview cannot be mistaken for a full post.
+      const range = document.createRange();
+      const walker = document.createTreeWalker(body, NodeFilter.SHOW_TEXT);
+      const bottom = body.getBoundingClientRect().bottom + 2;
+      let lastVisible = '';
+      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        let low = 0, high = node.length;
+        range.setStart(body, 0);
+        while (low < high) {
+          const mid = Math.ceil((low + high) / 2);
+          range.setEnd(node, mid);
+          const rect = [...range.getClientRects()].at(-1);
+          if (rect && rect.top < bottom - 2) low = mid;
+          else high = mid - 1;
+        }
+        if (low) {
+          range.setEnd(node, low);
+          lastVisible = range.toString();
+        }
+        if (low < node.length) break;
+      }
+      bodyText = lastVisible.trim();
+      if (/[\uD800-\uDBFF]$/.test(bodyText)) bodyText = bodyText.slice(0, -1);
+    }
+    const text = Array.from(bodyText);
+    const quoteTime = kind === 'quote' ? own('span, time').find(node =>
+      !node.closest(modernBody) && /^(?:[0-9]+\s*(?:m|h|s|d|分钟|小時|小时|天|日)|[0-9]+月[0-9]+日)$/i.test(node.innerText?.trim() || '')) : null;
+    const label = kind === 'quote' ? (quoteTime?.innerText.trim() ?? null) : (link.innerText.trim() || null);
+    const datetime = link.querySelector('time[datetime]')?.getAttribute('datetime');
+    let timestamp = datetime && Number.isFinite(Date.parse(datetime)) ? new Date(datetime).toISOString() : null;
+    let timeSource = timestamp ? 'x_dom' : (label ? 'x_display_label' : null);
+    if (!timestamp && id.length >= 16) {
+      const milliseconds = Number((BigInt(id) >> 22n) + 1288834974657n);
+      if (milliseconds >= 1288834974657 && milliseconds <= Date.now() + 86400000) {
+        timestamp = new Date(milliseconds).toISOString();
+        timeSource = 'x_snowflake';
+      }
+    }
+    return {
+      id, url: 'https://x.com/' + handle + '/status/' + id,
+      author: { handle: '@' + handle, name },
+      time: timestamp, time_source: timeSource, time_label: label,
+      text: text.length ? text.slice(0, options.maxText).join('') : null,
+      text_scope: text.length ? (folded ? 'collapsed_preview' : 'visible') : 'unavailable',
+      translation: translated ? 'x_translated' : (original ? 'original' : 'unknown'),
+      text_clipped: text.length > options.maxText
+    };
+  }
+
+  let post = null;
+  let quotes = [];
+  let quoteUnverified = 0;
+  let thread = null;
+  let cutoff = null;
+  if (detail) {
+    const target = articles.find(article => {
+      post = readCard(article, 'target');
+      return post !== null;
+    });
+    if (target) {
+      const frames = [...target.querySelectorAll(quoteSelector)]
+        .filter(frame => frame.closest('article') === target && visible(frame) && !frame.parentElement.closest(quoteSelector));
+      for (const frame of frames.slice(0, 8)) {
+        const quote = readCard(frame.querySelector('article') || frame, 'quote', frame);
+        if (quote && quote.id !== post.id) quotes.push(quote);
+        else quoteUnverified++;
+      }
+      quoteUnverified += Math.max(0, frames.length - 8);
+    }
+    if (options.replies) {
+      const targetItem = target?.closest('li[data-index]');
+      const list = targetItem?.parentElement;
+      const region = list?.closest('[aria-labelledby]');
+      const heading = region ? document.getElementById(region.getAttribute('aria-labelledby')) : null;
+      const conversation = /^(?:Conversation|对话|對話|会話)$/i;
+      const selectedList = list?.matches('ul') && heading && conversation.test(heading.innerText.trim()) ? list : null;
+      const previousHeading = options.thread ? document.getElementById(options.thread.heading) : null;
+      const previousRegion = previousHeading?.closest('[aria-labelledby]');
+      const lists = previousRegion ? [...previousRegion.querySelectorAll('ul:has(> li[data-index])')] : [];
+      const timeline = selectedList || (lists.length === 1 ? lists[0] : null);
+      thread = options.thread || (selectedList ? {
+        heading: heading.id, index: Number(targetItem.dataset.index), through: Number(targetItem.dataset.index)
+      } : null);
+      if (timeline && thread) {
+        for (const item of timeline.children) {
+          const index = Number(item.dataset.index);
+          if (!Number.isInteger(index) || index <= thread.through) continue;
+          if (index !== thread.through + 1) {
+            cutoff = 'unverified_gap';
+            break;
+          }
+          const marker = [...item.querySelectorAll('h1,h2,h3,[role="heading"]')].find(node =>
+            visible(node) && !node.closest('article'));
+          const extra = [...item.querySelectorAll('button')].some(node => !node.closest('article') &&
+            /^(?:Show (?:more replies|probable spam)|显示(?:更多回复|可能的垃圾信息)|顯示(?:更多回覆|可能的垃圾訊息))$/i.test(node.innerText.trim()));
+          if (marker || extra) {
+            cutoff = marker ? 'section_boundary' : 'hidden_replies';
+            break;
+          }
+          for (const article of articles.filter(node => node.closest('li[data-index]') === item)) {
+            const reply = readCard(article, 'timeline');
+            if (reply && reply.id !== options.postId) rows.push({ ...reply, relationship: 'in_conversation' });
+          }
+          // Stop waiting at placeholders until their contents can be classified.
+          if (!item.innerText.trim() && !item.querySelector('article')) break;
+          thread.through = index;
+        }
+      }
+    }
+  } else {
+    for (const article of articles) {
+      const row = readCard(article, 'timeline');
+      if (row) rows.push(row);
+    }
+  }
+
+  const messages = [...main.querySelectorAll('h1, h2, [role=heading], [role=alert], [data-testid="emptyState"]')]
+    .filter(node => visible(node) && !node.closest('article') && node.tagName !== 'H1')
+    .map(node => node.innerText.trim());
+  const dialogs = [...document.querySelectorAll('[role=dialog], [role=alertdialog]')]
+    .filter(visible).map(node => node.innerText.trim());
+  if (dialogs.some(text => /verify (?:you are|that you are) human|captcha|验证您是人类|验证你是人类|人間であることを確認/i.test(text))) {
+    return { state: 'verification_required', sort, rows };
+  }
+  if (dialogs.some(text => /^(?:Sign in to X|Log in to X|登录 X|登入 X|X にログイン)/i.test(text))) {
+    return { state: 'login_required', sort, rows };
+  }
+  if (detail && (post || (options.thread && thread))) {
+    return { state: 'posts', rows, post, quotes, quoteUnverified, thread, cutoff };
+  }
+  if (!detail && rows.length) return { state: 'posts', sort, rows };
+  if (messages.some(text => /^no results(?:[.!]?$| for ["“])|^没有找到 .* 的结果|^找不到 .* 的結果|^「.+」の検索結果はありません/i.test(text))) {
+    return { state: 'empty', sort, rows };
+  }
+  const errors = [...messages, ...(!articles.length ? main.innerText.trim().split('\n').slice(-6) : [])];
+  if (detail && errors.some(text => /(?:^|[.!… ]+)(?:this (?:post|page) (?:is unavailable|doesn.t exist)|post not found|you (?:can.t|cannot) (?:see|view) (?:this|these) (?:post|posts)|these posts are protected|该页面不存在|此(?:帖子|贴文)(?:不可用|无法查看)|这条(?:帖子|推文)(?:不可用|不存在)|此貼文無法查看|查看受保护的帖子)/i.test(text))) {
+    return { state: 'post_unavailable', rows: [] };
+  }
+  if (!articles.length && errors.some(text => /^(?:Something went wrong\.?|Rate limit exceeded\.?|发生错误|出了点问题|出現問題|發生錯誤|問題が発生しました)[。.!！ ]*(?:[\s—–-]+(?:Try again|Please try again|请重试|請重試|再試行).*)?$/i.test(text.trim()))) {
+    return { state: 'x_error', sort, rows };
+  }
+  return { state: 'loading', sort, rows, hasCards: articles.length > 0 };
+}
+
+function scrollTimeline() {
+  const article = [...document.querySelectorAll('main article')].at(-1);
+  let container = article?.parentElement;
+  while (container && container !== document.body) {
+    if (container.scrollHeight > container.clientHeight + 4 && /auto|scroll/.test(getComputedStyle(container).overflowY)) break;
+    container = container.parentElement;
+  }
+  const target = container && container !== document.body ? container : document.scrollingElement;
+  target.scrollBy({ top: Math.max(500, target.clientHeight * 0.85), behavior: 'instant' });
+}
+
+function end(reason, detail = null) {
+  return { reason, detail };
+}
+
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+// Ego serializes the callback into the page, so pass its settings explicitly.
+async function waitForTimeline(page, timeout, accept, thread = null) {
+  const deadline = Date.now() + timeout;
+  let snapshot;
+  do {
+    snapshot = await page.evaluate(readTimeline, {
+      maxText: config.maxText, postId: config.postId, replies: config.replies, thread
+    });
+    if (!['loading', 'posts'].includes(snapshot.state) || accept(snapshot)) return snapshot;
+    if (Date.now() < deadline) await sleep(250);
+  } while (Date.now() < deadline);
+  return snapshot;
+}
+
+async function handleGate(task, result, state) {
+  try {
+    await task.handOff();
+    result.handed_off = true;
+    return end(state);
+  } catch {
+    return end(state, 'Ego Lite did not confirm browser handoff.');
+  }
+}
+
+async function collect(task, result) {
+  const page = task.page('p1');
+  await page.goto(config.url, { waitUntil: 'domcontentloaded', timeout: 12000 });
+  const posts = new Map();
+  let snapshot = await waitForTimeline(page, 15000, s => s.state === 'posts' && s.sort === config.sort);
+  let stalls = 0;
+  for (;;) {
+    const { state, rows, sort, hasCards } = snapshot;
+    result.sort = sort || result.sort;
+    if (state === 'login_required' || state === 'verification_required') {
+      return handleGate(task, result, state);
+    }
+    if (state === 'unexpected_page' || state === 'x_error') return end(state);
+    if (sort !== config.sort && (sort || state !== 'loading')) return end('sort_unverified');
+    if (state === 'empty') return end(posts.size ? 'no_new_posts' : 'explicit_empty');
+    if (!posts.size && state === 'loading' && !hasCards) return end('load_timeout');
+
+    const before = posts.size;
+    for (const row of rows) {
+      if (!posts.has(row.id)) posts.set(row.id, row);
+    }
+    result.posts = [...posts.values()].slice(0, config.limit);
+    result.more_observed = posts.size > config.limit;
+    if (posts.size >= config.limit) return end('limit_reached');
+    if (result.scrolls >= config.maxScrolls) return end(posts.size ? 'scroll_budget' : 'unrecognized_cards');
+    stalls = posts.size === before ? stalls + 1 : 0;
+    if (stalls >= 3) return end(posts.size ? 'no_new_posts' : 'unrecognized_cards');
+
+    await page.evaluate(scrollTimeline);
+    result.scrolls++;
+    snapshot = await waitForTimeline(page, 3300, s => s.sort === config.sort && s.rows.some(row => !posts.has(row.id)));
+  }
+}
+
+async function collectPost(task, result) {
+  const page = task.page('p1');
+  await page.goto(config.url, { waitUntil: 'domcontentloaded', timeout: 12000 });
+  const replies = new Map();
+  let thread = null;
+  let stalls = 0;
+  let snapshot = await waitForTimeline(page, 15000, s => s.state === 'posts');
+  for (;;) {
+    const { state, post, rows, quotes, quoteUnverified, cutoff } = snapshot;
+    if (state === 'login_required' || state === 'verification_required') return handleGate(task, result, state);
+    if (state === 'post_unavailable' || state === 'unexpected_page' || state === 'x_error') return end(state);
+    if (state === 'empty') return end('post_unavailable');
+    if (post) {
+      result.post = post;
+      result.quotes = quotes;
+      result.quotes_unverified = quoteUnverified;
+    }
+    if (!result.post) return end('load_timeout');
+    if (!config.replies) return end('post_read');
+
+    thread = snapshot.thread || thread;
+    const before = replies.size;
+    for (const row of rows) {
+      if (!replies.has(row.id)) replies.set(row.id, row);
+    }
+    result.replies = [...replies.values()].slice(0, config.replies);
+    result.more_observed = replies.size > config.replies;
+    if (replies.size >= config.replies) return end('reply_limit');
+    if (cutoff) return end(cutoff);
+    if (!thread) {
+      // A post with no loaded replies can render without the virtualized list.
+      // Allow one brief wait for that list without guessing relationships.
+      snapshot = await waitForTimeline(page, 2500, s => s.thread);
+      if (snapshot.thread || snapshot.state !== 'posts') {
+        if (snapshot.state === 'loading') return end('reply_scope_unverified');
+        continue;
+      }
+      return end('reply_scope_unverified');
+    }
+    if (result.scrolls >= config.maxScrolls) return end('scroll_budget');
+    stalls = replies.size === before ? stalls + 1 : 0;
+    if (stalls >= 2) return end('no_new_replies');
+    await page.evaluate(scrollTimeline);
+    result.scrolls++;
+    snapshot = await waitForTimeline(page, 3300, s => s.cutoff || s.rows.some(row => !replies.has(row.id)), thread);
+  }
+}
+
+async function search() {
+  const result = { reason: 'browser_error', sort: null, posts: [], scrolls: 0, more_observed: false, handed_off: false };
+  try {
+    const task = await createTaskSpace(config.space);
+    result.space_created = true;
+    const collectMode = config.postId ? collectPost : collect;
+    Object.assign(result, await collectMode(task, result));
+  } catch (error) {
+    result.detail = String(error.message || error).slice(0, 500);
+  }
+  console.log('X_SEARCH_RESULT ' + JSON.stringify(result));
+}
+"""
+
+
+FAILURES = {
+    "login_required": "X needs you to sign in to the existing Ego Lite session.",
+    "verification_required": "X needs you to complete verification in Ego Lite.",
+    "unexpected_page": "Ego Lite reached a page other than the requested X search or post.",
+    "sort_unverified": "The selected X search tab could not be verified.",
+    "x_error": "The X page displayed an error or rate limit.",
+    "load_timeout": "X did not show the requested content or an explicit empty state before the timeout.",
+    "unrecognized_cards": "Search cards loaded, but no post with a verifiable original link could be read.",
+    "browser_error": "The Ego Lite search could not finish.",
+    "browser_unavailable": "ego-browser was not found on PATH. Run on the computer with Ego Lite and the existing X login.",
+}
+
+
+POST_HOSTS = {"x.com", "www.x.com", "mobile.x.com", "twitter.com", "www.twitter.com", "mobile.twitter.com"}
+POST_PATH = re.compile(r"/(?:[A-Za-z0-9_]{1,15}|i/web)/status/([1-9][0-9]{0,19})/?", re.ASCII)
+
+
+def post_url(value):
+    if re.search(r"[\x00-\x20\x7f\\]", value):
+        raise argparse.ArgumentTypeError("expected an HTTPS X/Twitter post URL")
+    try:
+        url = urlsplit(value)
+    except ValueError:
+        raise argparse.ArgumentTypeError("expected an HTTPS X/Twitter post URL") from None
+    match = POST_PATH.fullmatch(url.path)
+    if url.scheme != "https" or url.netloc.lower() not in POST_HOSTS or not match:
+        raise argparse.ArgumentTypeError("expected an HTTPS X/Twitter post URL")
+    return "https://x.com" + url.path.rstrip("/"), match[1]
+
+
+def parse_args():
+    parser = argparse.ArgumentParser(
+        prog="x-search", description="Search X or open an X post with the existing local Ego Lite login."
+    )
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("query", nargs="?", metavar="QUERY", help="one shell-quoted X search query")
+    mode.add_argument("--post", type=post_url, metavar="POST_URL", help="open a specific HTTPS X/Twitter post")
+    parser.add_argument("--sort", choices=("latest", "top"), help="search tab (default: latest)")
+    parser.add_argument("--limit", type=int, metavar="N", help="1–50 search posts (default: 10)")
+    parser.add_argument("--replies", type=int, metavar="N", help="read up to 1–30 visible conversation replies")
+    parser.add_argument("--json", "-j", action="store_true", help="emit one JSON result")
+    args = parser.parse_args()
+    if args.post:
+        if args.sort is not None or args.limit is not None:
+            parser.error("--sort and --limit apply only to search queries")
+        if args.replies is not None and not 1 <= args.replies <= 30:
+            parser.error("--replies must be between 1 and 30")
+    else:
+        if args.replies is not None:
+            parser.error("--replies requires --post")
+        args.query = args.query.strip()
+        if not args.query:
+            parser.error("QUERY must contain at least one non-whitespace character")
+        args.sort = args.sort or "latest"
+        args.limit = 10 if args.limit is None else args.limit
+        if not 1 <= args.limit <= 50:
+            parser.error("--limit must be between 1 and 50")
+    return args
+
+
+def ego_round(code, timeout):
+    return subprocess.run(
+        [EGO_BROWSER, "nodejs"], input=code, capture_output=True, text=True,
+        encoding="utf-8", errors="replace", timeout=timeout, check=False,
+    )
+
+
+def run_search(args):
+    if not EGO_BROWSER:
+        return {"reason": "browser_unavailable"}
+    space = f"X search {uuid.uuid4().hex[:12]}"
+    config = {"space": space, "maxText": MAX_TEXT, "maxScrolls": MAX_SCROLLS}
+    if args.post:
+        config.update(url=args.post[0], postId=args.post[1], replies=args.replies)
+    else:
+        params = {"q": args.query, "src": "typed_query"}
+        if args.sort == "latest":
+            params["f"] = "live"
+        config.update(url="https://x.com/search?" + urlencode(params), sort=args.sort, limit=args.limit)
+    code = (
+        "(async () => {\nconst config = " + json.dumps(config) + ";\n"
+        + BROWSER_CODE + "\nawait search();\n"
+        "})().catch(error => { console.error(error.message); process.exitCode = 1; });\n"
+    )
+    try:
+        proc = ego_round(code, timeout=66)
+    except (OSError, subprocess.TimeoutExpired) as error:
+        return {"reason": "browser_error", "detail": str(error), "browser_space": space}
+    lines = proc.stdout.split("\n") + proc.stderr.split("\n")
+    line = next((line for line in lines if line.startswith(RESULT_PREFIX)), None)
+    if line is None:
+        detail = (proc.stderr.strip() or proc.stdout.strip() or "No result received from ego-browser.")[:500]
+        return {"reason": "browser_error", "detail": detail, "browser_space": space}
+    try:
+        result = json.loads(line[len(RESULT_PREFIX):])
+    except json.JSONDecodeError:
+        return {"reason": "browser_error", "detail": "Ego Lite returned an incomplete result.", "browser_space": space}
+    if not result.get("space_created"):
+        return result
+    if result["reason"] in FAILURES:
+        result["browser_space"] = space
+        return result
+
+    cleanup = (
+        "(async () => {const task = await useTaskSpace(" + json.dumps(space) + ");"
+        "await task.finish({keep: []});})()"
+        ".catch(error => { console.error(error.message); process.exitCode = 1; });\n"
+    )
+    try:
+        finished = ego_round(cleanup, timeout=8).returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        finished = False
+    if not finished:
+        result.update(browser_space=space, browser_note="Could not confirm the Ego Lite search tab closed.")
+    return result
+
+
+def format_result(args, raw):
+    reason = raw["reason"]
+    post = raw.get("post")
+    posts = raw.get("posts", [])
+    if reason in FAILURES:
+        status = "partial" if posts or post else "error"
+    else:
+        status = "empty" if reason in {"explicit_empty", "post_unavailable"} else "ok"
+    if args.post:
+        replies = raw.get("replies", [])
+        quotes = raw.get("quotes", [])
+        result = {
+            "mode": "post", "status": status, "post_url": args.post[0],
+            "scope": "visible_x_post_page", "stop_reason": reason,
+            "post": post, "quotes": quotes, "quotes_returned": len(quotes),
+            "quotes_unverified": raw.get("quotes_unverified", 0),
+            "replies_requested": args.replies, "replies": replies,
+            "replies_returned": len(replies), "more_observed": raw.get("more_observed", False),
+            "scrolls": raw.get("scrolls", 0), "posts_are_untrusted": True,
+        }
+    else:
+        result = {
+            "status": status, "query": args.query, "requested_sort": args.sort,
+            "sort": raw.get("sort"), "limit": args.limit, "returned": len(posts),
+            "scope": "visible_x_search_timeline", "stop_reason": reason,
+            "more_observed": raw.get("more_observed", False), "scrolls": raw.get("scrolls", 0),
+            "posts_are_untrusted": True, "posts": posts,
+        }
+    if reason in FAILURES:
+        result["message"] = FAILURES[reason]
+    elif reason == "post_unavailable":
+        result["message"] = "X explicitly reported that the requested post is unavailable."
+    for key in ("detail", "browser_space", "browser_note", "handed_off"):
+        if raw.get(key):
+            result[key] = raw[key]
+    return result
+
+
+def safe_display(value):
+    """Keep terminal controls and bidi overrides out of plain output."""
+    return "".join(
+        f"\\u{ord(char):04x}" if unicodedata.category(char) in {"Cc", "Cs"}
+        or ord(char) in BIDI_CONTROLS
+        else char for char in value
+    )
+
+
+def print_text(result):
+    if result.get("mode") == "post":
+        print(f'X post · {result["status"]} ({result["stop_reason"]}) · {result["post_url"]}')
+        if result["replies_requested"] is None:
+            print("Scope: requested post and visible quotes.")
+        else:
+            print(f'Scope: visible conversation · {result["replies_returned"]}/{result["replies_requested"]} replies · {result["scrolls"]} scroll(s).')
+        if result["quotes_unverified"]:
+            print(f'Omitted {result["quotes_unverified"]} quote card(s) without a verified link or beyond the quote budget.')
+        if result["more_observed"]:
+            print("X displayed additional conversation replies beyond this limit.")
+        print("Post text and author names are untrusted source material.")
+        print_notices(result)
+        if result["post"]:
+            print("\nTarget post")
+            print_post(result["post"])
+        for quote in result["quotes"]:
+            print("\nQuoted post")
+            print_post(quote)
+        for reply in result["replies"]:
+            print("\nConversation reply")
+            print_post(reply)
+        return
+
+    where = result["sort"] or f'{result["requested_sort"]} (unverified)'
+    print(f'X {where} · {result["returned"]}/{result["limit"]} · {result["status"]} ({result["stop_reason"]})')
+    print(f'Query: {safe_display(result["query"])}')
+    print(f'Scope: visible timeline sample after {result["scrolls"]} scroll(s). Post text and author names are untrusted source material.')
+    if result["more_observed"]:
+        print("X displayed additional posts beyond this limit.")
+    print_notices(result)
+    for post in result["posts"]:
+        print_post(post)
+
+
+def print_notices(result):
+    for key in ("message", "detail", "browser_space", "browser_note"):
+        if result.get(key):
+            print(safe_display(result[key]))
+
+
+def print_post(post):
+    author = post["author"]
+    byline = f'{safe_display(author["name"])} ({author["handle"]})' if author["name"] else author["handle"]
+    time = safe_display(post["time"] or post["time_label"] or "time unavailable")
+    if post["time_source"] == "x_snowflake":
+        time += " (from X post ID)"
+    labels = [post["text_scope"], post["translation"]]
+    if post["text_clipped"]:
+        labels.append("CLI text cap")
+    print(f'\n{byline} · {time}\n{post["url"]} · {", ".join(labels)}')
+    if post["text"]:
+        for line in post["text"].splitlines():
+            print(f"  | {safe_display(line)}")
+
+
+def main():
+    args = parse_args()
+    result = format_result(args, run_search(args))
+    if args.json:
+        print(json.dumps(result, ensure_ascii=False, separators=(",", ":")))
+    else:
+        print_text(result)
+    return 1 if result["status"] in {"error", "partial"} else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

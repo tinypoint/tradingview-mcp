@@ -83,6 +83,22 @@ npm run build
 
 ---
 
+## Agent skills
+
+- [TradingView](.agents/skills/tradingview/SKILL.md) uses the local TradingView tools.
+- [X Search](.agents/skills/x-search/SKILL.md) searches X and reads individual posts, quotes, and optional conversation replies.
+- [Google Search](.agents/skills/google-search/SKILL.md) reads organic Google web results.
+
+To use the search skills across projects, run this from the repository root. If a skill is already installed, review that copy before replacing it.
+
+```sh
+mkdir -p "$HOME/.agents/skills"
+ln -s "$PWD/.agents/skills/x-search" "$HOME/.agents/skills/x-search"
+ln -s "$PWD/.agents/skills/google-search" "$HOME/.agents/skills/google-search"
+```
+
+The search commands use Python 3 and a running Ego Lite session with `ego-browser` on PATH. X uses your existing login. Start a new agent session if the skills list was already loaded.
+
 ## Setup — three steps
 
 ### 1. Quit any running TradingView Desktop
