@@ -196,7 +196,7 @@ The default selects the only `/chart/` page, regardless of CDP listing order. If
 
 ## CLI
 
-After `npm run build`, use `node dist/index.js candles NYSE:CLF 1d 100` for validated chart bars or `node dist/index.js news-filter NYSE:CLF steel 10` for filtered headlines. The former changes the chart; the latter changes the news tab and scans up to 12 rendered pages. You can also run `node dist/index.js state`, `ohlcv 100`, `news-instrument NYSE:CLF 20`, or `news-search QUERY 10`. `set-symbol NASDAQ:AAPL` and `set-timeframe 1d` change the chart. Results are JSON on stdout and errors JSON on stderr; `doctor` remains human-readable. Instrument news changes the news tab filter. Chart mutation depends on undocumented TradingView internals.
+After `npm run build`, use `node dist/index.js candles NYSE:CLF 1d 100` for validated chart bars or `node dist/index.js news-filter NYSE:CLF 10` for instrument headlines. Candles changes the chart; the news API call does not. See the TradingView skill for data coverage and command usage.
 
 ## Development
 
@@ -269,4 +269,4 @@ This is a fresh implementation — built from scratch with the goal of being sma
 
 ### News CLI
 
-`news-filter NYSE:CLF steel 10 [--since 2026-12-01T00:00:00Z] [--until 2026-12-19T00:00:00Z] [--desktop] [--json|-j]` queries one API batch and filters titles locally. `--since` is inclusive, `--until` exclusive; both require an explicit timezone. Results include the scanned count and observed range and are not a complete history. `news-story ID [--desktop] [--json|-j]` returns the service-provided body when permitted, separately from summary and access status; a body is not guaranteed complete. Anonymous access is the default; desktop mode uses the existing news page's context. Default output is text; JSON is opt-in.
+`news-filter NYSE:CLF 10 [--json|-j]` queries one news API batch; it no longer supports keyword, time filtering, or desktop mode. Results report the scanned count and observed range and are not a complete history. `news-story ID [--desktop] [--json|-j]` returns the service-provided body separately from summary and access status. `fundamentals NASDAQ:TSLA [--json|-j]` returns a limited US scanner snapshot with missing fields and period information. `calendar NYSE:CLF [--json|-j]` checks the next earnings date only; it excludes macro and other corporate events. These commands default to text.

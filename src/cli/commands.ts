@@ -1,4 +1,5 @@
 import { listNews, getStory } from './news-api.js';
+import { fundamentals, calendar } from './fundamentals.js';
 import { candles } from './candles.js';
 import { CdpClient } from '../connection/cdp.js';
 import { TradingViewPage } from '../connection/tradingview.js';
@@ -10,12 +11,20 @@ export async function runCommand(args: string[]): Promise<unknown> {
   const [command, value, extra, ...rest] = args;
   if (command !== 'candles' && command !== 'news-filter' && command !== 'news-story' && rest.length) throw new Error('Too many arguments.');
   const opts = CdpConnectOptionsSchema.parse({host:process.env.TV_MCP_HOST ?? 'localhost', port:Number(process.env.TV_MCP_PORT ?? 9222),targetId:process.env.TV_MCP_TARGET});
+  if (command === 'fundamentals' || command === 'calendar') {
+    if (!value || extra !== undefined) throw new Error(`Usage: ${command} EXCHANGE:SYMBOL [--json|-j]`);
+    return command === 'fundamentals' ? fundamentals(value) : calendar(value);
+  }
   if (command === 'news-filter' || command === 'news-story') {
-    const raw=args.slice(1); const positional:string[]=[]; let since:string|undefined, until:string|undefined, desktop=false;
-    for(let i=0;i<raw.length;i++){const a=raw[i]!;if(a==='--desktop')desktop=true;else if(a==='--since'||a==='--until'){const v=raw[++i];if(!v)throw new Error(`Missing value for ${a}`);if(a==='--since')since=v;else until=v;}else if(a.startsWith('-'))throw new Error(`Unknown flag: ${a}`);else positional.push(a);}
-    if(command==='news-story'){if(positional.length!==1||since||until)throw new Error('Usage: news-story ID [--desktop] [--json|-j]');return getStory(positional[0]!,desktop,opts.host,opts.port);}
-    if(positional.length<1||positional.length>3)throw new Error('Usage: news-filter SYMBOL [KEYWORD] [COUNT] [--since ISO] [--until ISO] [--desktop] [--json|-j]');
-    return listNews(positional[0]!,positional[1]??'',positional[2]===undefined?10:Number(positional[2]),since,until,desktop,opts.host,opts.port);
+    const raw=args.slice(1);
+    if(command==='news-story') {
+      const desktop=raw.includes('--desktop'); const positional=raw.filter(x=>x!=='--desktop');
+      if(positional.length!==1 || positional[0]!.startsWith('-')) throw new Error('Usage: news-story ID [--desktop] [--json|-j]');
+      return getStory(positional[0]!,desktop,opts.host,opts.port);
+    }
+    if(raw.some(x=>x.startsWith('-'))) throw new Error('news-filter no longer supports filters or --desktop. Usage: news-filter SYMBOL [COUNT] [--json|-j].');
+    if(raw.length<1||raw.length>2 || (raw[1] !== undefined && !/^\d+$/.test(raw[1]))) throw new Error('Usage: news-filter SYMBOL [COUNT] [--json|-j]. Keyword and time filters have been removed.');
+    return listNews(raw[0]!,raw[1]===undefined?10:Number(raw[1]),opts.host,opts.port);
   }
   if (command === 'news-instrument') return searchInstrumentNews(newsInstrumentInput.parse({symbol:value, ...(extra === undefined ? {} : {limit:Number(extra)})}),opts.host,opts.port);
   if (command === 'news-search') return searchLoadedNews(newsSearchInput.parse({query:value, ...(extra === undefined ? {} : {limit:Number(extra)})}),opts.host,opts.port);

@@ -1,6 +1,6 @@
 ---
 name: tradingview
-description: Read TradingView Desktop candlestick data and search instrument news using the local CLI.
+description: Read TradingView candles, instrument news, US fundamentals, and limited event dates using the local CLI.
 ---
 
 # TradingView
@@ -21,13 +21,23 @@ This changes the chart; perform it only when the user's request authorizes that 
 
 ## News
 
-`node dist/index.js news-filter EXCHANGE:SYMBOL [KEYWORD] [COUNT]` fetches a TradingView news API batch without changing the chart or news tab. Count defaults to 10 and is capped at 50; keyword matches headlines case-insensitively after fetching the full returned batch. For example:
+`node dist/index.js news-filter EXCHANGE:SYMBOL [COUNT]` retrieves a TradingView news batch without changing the chart or news tab. Count defaults to 10 and is capped at 50. Keyword, time filtering and desktop mode were removed from this command; old calls fail explicitly. The actual scan count and observed timestamp range are reported with `complete:false`: neither an empty result nor the returned date range proves complete history. Examples:
 
 ```sh
-node dist/index.js news-filter NYSE:CLF steel 10 --since 2026-12-01T00:00:00Z --until 2026-12-19T00:00:00Z --json
+node dist/index.js news-filter NYSE:CLF 10 --json
 node dist/index.js news-story tradingview:9c5dd7fe20659:0 -j
 ```
 
-`--since` is inclusive and `--until` exclusive. Both require ISO 8601 date-time with `Z` or an explicit offset; filtering is local to the returned batch, not server-side pagination. The result reports scanned count and observed timestamp range, with `complete:false`: neither an empty match nor a date range proves complete history. The `id` in each result is accepted by `news-story`. Default access is anonymous; add `--desktop` to use the existing TradingView news page's normal context, without bypassing access restrictions. Exactly one open news-flow page is required in desktop mode.
+Use each result's ID with `news-story ID`; this distinguishes body, summary and restricted/unavailable content. Never describe a summary as the full article; even the provided body may be incomplete. For story only, `--desktop` uses the existing TradingView news page context and requires exactly one news page. Anonymous access is otherwise used.
 
-`news-story ID` distinguishes the API-provided body, summary and restricted or unavailable content. Never describe a summary as the full article; even an API-provided body is not guaranteed complete. Paywalled or restricted responses do not expose body text. For both news commands, output is compact text by default; add `--json` or `-j` for JSON. Errors go to stderr with a nonzero exit status. Chart commands retain their JSON output; `doctor` remains human-readable.
+## Fundamentals and events
+
+```sh
+node dist/index.js fundamentals NASDAQ:TSLA --json
+node dist/index.js fundamentals AMEX:SPY
+node dist/index.js calendar NYSE:CLF -j
+```
+
+`fundamentals EXCHANGE:SYMBOL` returns the anonymous TradingView US stock scanner's available market capitalization, valuation, earnings, quarterly revenue and net income, report period end and missing values. This is a small snapshot, not complete statements; missing values do not identify why they are absent, and ETFs may have many missing fields. Returned fields can be delayed, revised or unavailable. `calendar EXCHANGE:SYMBOL` currently checks only the scanner's next earnings release and returns it in UTC if future. It does not include dividends, splits or macro events and is not a complete calendar; an empty list does not prove no events exist. Both use the US scanner and support NYSE, NASDAQ, AMEX, NYSEARCA and BATS tickers only; wrong exchange produces no match. They do not alter chart state.
+
+News, story, fundamentals and calendar use compact text by default; add `--json` or `-j` for JSON. Errors go to stderr with a nonzero exit status. Chart commands retain JSON output; `doctor` remains human-readable.
