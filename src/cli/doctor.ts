@@ -94,14 +94,14 @@ async function checkTvWidget(
     const page = new TradingViewPage(cdp);
     const state = await page.getChartState();
     return {
-      name: 'tvWidget detected — chart state readable',
+      name: 'Chart state readable',
       ok: true,
       detail: `${state.symbol} · ${state.timeframe} · ${state.studies.length} studies`,
     };
   } catch (cause) {
     const msg = cause instanceof Error ? cause.message : String(cause);
     return {
-      name: 'tvWidget detected — chart state readable',
+      name: 'Chart state readable',
       ok: false,
       detail: msg,
     };

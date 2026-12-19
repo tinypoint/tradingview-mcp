@@ -103,7 +103,13 @@ export class TradingViewPage {
       (() => {
         const w = window.tvWidget || window.TradingView?.widget;
         if (!w || !w.activeChart) {
-          return { error: 'tvWidget not available — is the chart loaded?' };
+          const widget = window._exposed_chartWidgetCollection?.activeWidget?.()?.value?.();
+          if (!widget?.model) return { error: 'Chart widget unavailable — is the chart loaded?' };
+          const series = widget.model().mainSeries();
+          const last = series.bars().last();
+          return { symbol: widget.getSymbol(), resolution: widget.getResolution(),
+            studies: widget.model().dataSources().filter(s => s.isStudy && s.properties?.()?.childs?.()?.visible?.value?.()).map(s => s.name()),
+            lastPrice: last?.value?.[4] ?? null };
         }
         const chart = w.activeChart();
         const symbol = chart.symbol();
@@ -198,7 +204,17 @@ export class TradingViewPage {
     const expr = `
       (() => {
         const w = window.tvWidget;
-        if (!w?.activeChart) return { error: 'tvWidget not available' };
+        if (!w?.activeChart) {
+          const widget = window._exposed_chartWidgetCollection?.activeWidget?.()?.value?.();
+          if (!widget?.model) return { error: 'Chart widget unavailable' };
+          const data = widget.model().mainSeries().bars();
+          const rows = [];
+          data.each((_index, value) => { rows.push({ value }); });
+          return { bars: rows.slice(-${n}).map(row => ({
+            time: new Date(row.value[0] * 1000).toISOString(), open: row.value[1],
+            high: row.value[2], low: row.value[3], close: row.value[4], volume: row.value[5] ?? 0,
+          })) };
+        }
         const series = w.activeChart().getSeries?.();
         if (!series?.data) return { error: 'series data unavailable' };
         const bars = series.data().slice(-${n}).map(b => ({
