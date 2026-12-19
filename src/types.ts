@@ -74,6 +74,20 @@ export const TimeframeSchema = z.enum([
   '1M',
 ]);
 
+export const TIMEFRAME_TO_TV: Record<Timeframe, string> = {
+  '1m': '1',
+  '3m': '3',
+  '5m': '5',
+  '15m': '15',
+  '30m': '30',
+  '1h': '60',
+  '2h': '120',
+  '4h': '240',
+  '1d': 'D',
+  '1w': 'W',
+  '1M': 'M',
+};
+
 /** Chart drawing/study tool result, lifted to a stable shape. */
 export interface ToolResult<T> {
   ok: true;

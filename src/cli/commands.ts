@@ -11,6 +11,10 @@ import { CdpConnectOptionsSchema } from '../types.js';
 export async function runCommand(args: string[]): Promise<unknown> {
   const [command, value, extra, ...rest] = args;
   if (command !== 'candles' && command !== 'news-filter' && command !== 'news-story' && command !== 'calendar' && rest.length) throw new Error('Too many arguments.');
+  if (command === 'candles') {
+    if (!value || !extra || rest.length > 1) throw new Error('Usage: candles EXCHANGE:SYMBOL TIMEFRAME [count]');
+    return candles({ symbol: value, timeframe: extra, count: rest[0] === undefined ? undefined : Number(rest[0]) });
+  }
   if (command === 'fundamentals') {
     if (!value || extra !== undefined) throw new Error('Usage: fundamentals EXCHANGE:SYMBOL [--json|-j]');
     return fundamentals(value);
@@ -48,7 +52,6 @@ export async function runCommand(args: string[]): Promise<unknown> {
   const client = new CdpClient(opts);
   try {
     const page = new TradingViewPage(client);
-    if (command === 'candles') { if(rest.length>1) throw new Error('Too many arguments.'); return await candles(client,{symbol:value,timeframe:extra,...(rest[0] === undefined ? {} : {count:Number(rest[0])})}); }
     if (command === 'state' && value === undefined) return await page.getChartState();
     if (command === 'ohlcv' && extra === undefined) return {bars:await page.getOhlcv(chartGetOhlcvInput.parse(value === undefined ? {} : {count:Number(value)}).count)};
     if (command === 'set-symbol' && extra === undefined) return {symbol:await page.setSymbol(chartSetSymbolInput.parse({symbol:value}).symbol)};

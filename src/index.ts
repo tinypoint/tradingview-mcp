@@ -23,15 +23,22 @@ const USAGE = `tradingview-mcp v${PACKAGE_VERSION}
 USAGE
   tradingview-mcp                start MCP server on stdio
   tradingview-mcp doctor         run setup diagnostics
+
+WEB AND API COMMANDS
   tradingview-mcp candles EXCHANGE:SYMBOL TIMEFRAME [count]
+                                 read a temporary web chart in Ego Lite (JSON)
   tradingview-mcp news-filter EXCHANGE:SYMBOL [count] [--json|-j]
   tradingview-mcp news-story ID [--json|-j]
   tradingview-mcp fundamentals EXCHANGE:SYMBOL [--json|-j]
   tradingview-mcp calendar economic [--since ISO] [--until ISO] [--json|-j]
   tradingview-mcp calendar earnings EXCHANGE:SYMBOL [--json|-j]
+
+DESKTOP COMPATIBILITY COMMANDS
   tradingview-mcp state | ohlcv [count]
   tradingview-mcp set-symbol SYMBOL | set-timeframe TIMEFRAME
   tradingview-mcp news-instrument EXCHANGE:SYMBOL [limit] | news-search QUERY [limit]
+
+OTHER COMMANDS
   tradingview-mcp --help, -h     show this help
   tradingview-mcp --version, -v  print version
 

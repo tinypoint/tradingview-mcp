@@ -9,7 +9,7 @@
  */
 
 import { ChartStateError } from '../errors.js';
-import type { OhlcvBar, Symbol, Timeframe } from '../types.js';
+import { TIMEFRAME_TO_TV, type OhlcvBar, type Symbol, type Timeframe } from '../types.js';
 import { CdpClient } from './cdp.js';
 
 /** Resolved chart state — the canonical "what is the chart showing right now". */
@@ -69,21 +69,6 @@ export interface Screenshot {
   width: number;
   height: number;
 }
-
-/** Map our internal Timeframe enum to TradingView's resolution string. */
-const TIMEFRAME_TO_TV: Record<Timeframe, string> = {
-  '1m': '1',
-  '3m': '3',
-  '5m': '5',
-  '15m': '15',
-  '30m': '30',
-  '1h': '60',
-  '2h': '120',
-  '4h': '240',
-  '1d': 'D',
-  '1w': 'W',
-  '1M': 'M',
-};
 
 /** Reverse mapping for reading the active timeframe out of the chart. */
 const TV_TO_TIMEFRAME: Record<string, Timeframe> = Object.fromEntries(

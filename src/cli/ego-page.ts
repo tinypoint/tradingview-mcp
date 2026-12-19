@@ -19,7 +19,9 @@ function round(code: string, timeout: number): Promise<string> {
 }
 
 /** Only fixed page readers are executed. URLs and arguments enter as JSON data. */
-export async function readEgoPage<T extends Snapshot>(label: string, url: string, reader: string, args: object = {}): Promise<T> {
+export async function readEgoPage<T extends Snapshot>(
+  label: string, url: string, reader: string, args: object = {}, options: { returnOnReady?: boolean } = {},
+): Promise<T> {
   const name = 'TradingView ' + label + ' ' + randomUUID().slice(0, 8);
   const script = `
 const receipt = {};
@@ -38,6 +40,10 @@ try {
       receipt.handoff = true;
       try { await task.handOff(); }
       catch { receipt.error = 'Ego Lite did not confirm handoff. Check the browser tab for the required sign-in or verification.'; }
+      break;
+    }
+    if (${options.returnOnReady === true} && snapshot.status === 'ready') {
+      receipt.snapshot = snapshot;
       break;
     }
     const key = JSON.stringify(snapshot);

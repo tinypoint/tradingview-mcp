@@ -6,11 +6,13 @@ tradingview-mcp/  v0.1   ──────────────────�
 
 A focused, type-safe **MCP server** that lets [Claude Code](https://claude.ai/code) (or any MCP-compatible client) drive a locally-running **TradingView Desktop** application — read chart state, change symbols and timeframes, fetch OHLCV bars, capture screenshots.
 
+The [TradingView skill](.agents/skills/tradingview/SKILL.md) also provides standalone CLI commands using TradingView web pages and APIs. See [CLI](#cli) for setup and data coverage.
+
 > [!IMPORTANT]
 > **This project is not affiliated with, endorsed by, or associated with TradingView Inc.** It is a personal-use bridge that interacts with your locally running TradingView Desktop application via the Chrome DevTools Protocol — the same standard debug interface built into Slack, VS Code, Discord, and every other Electron app.
 
 > [!IMPORTANT]
-> **Requires a valid TradingView subscription.** This tool does not bypass, scrape, or circumvent any TradingView paywall or access control. Everything happens on your machine, against the TradingView Desktop instance you have already logged into and paid for.
+> Desktop MCP features use your existing TradingView Desktop session and its entitlements. Standalone web and API commands use the availability of their respective sources.
 
 > [!NOTE]
 > **All processing is local.** No TradingView data is transmitted, stored, or redistributed by this tool. Your charts, your data, your machine.
@@ -108,7 +110,7 @@ To read a Google result, pass its original URL to the same command. Use `--json`
 
 The reader accepts public HTTP(S) URLs on standard ports and checks redirect destinations. It extracts up to 20,000 characters of rendered HTML text with site JavaScript disabled. Pages that depend on scripts may be incomplete or empty. A detected sign-in, subscription, or verification prompt returns a status with no page text.
 
-## Setup — three steps
+## Desktop MCP setup — three steps
 
 ### 1. Quit any running TradingView Desktop
 
@@ -221,7 +223,11 @@ The default selects the only `/chart/` page, regardless of CDP listing order. If
 
 ## CLI
 
-After `npm run build`, use `node dist/index.js candles NYSE:CLF 1d 100` for validated chart bars or `node dist/index.js news-filter NYSE:CLF 10` for instrument headlines. Candles changes the chart; the news API call does not. See the TradingView skill for data coverage and command usage.
+After `npm run build`, run `node dist/index.js candles NYSE:CLF 1d 100` for OHLCV or `node dist/index.js news-filter NYSE:CLF 10` for instrument headlines. The daily TradingView skill workflows use Ego Lite and TradingView APIs. For browser commands, start Ego Lite and make `ego-browser` available on PATH.
+
+`candles EXCHANGE:SYMBOL TIMEFRAME [count]` reads a temporary official TradingView public chart widget in Ego Lite. It checks the exact listing and timeframe before returning the latest loaded bars in the usual JSON envelope. The widget is independent of saved layouts. The default request is 100 bars and the accepted range is 1–5000. `loaded_count`, `count` and `range` report the snapshot's coverage. The widget may load fewer bars than requested or lack a symbol available on other TradingView surfaces. `actual.displayedSymbol` and `market_data` describe the widget's feed, session and any reported delay. A null delay means unknown, and the newest bar may still be forming.
+
+The desktop MCP server, `doctor`, `state`, `ohlcv`, `set-symbol`, `set-timeframe`, `news-instrument` and `news-search` retain their desktop CDP workflows. For example, `ohlcv` reads the current desktop chart, while `candles` takes an explicit symbol and timeframe for an independent snapshot. See the [TradingView skill](.agents/skills/tradingview/SKILL.md) for supported timeframes and output details.
 
 ## Development
 
@@ -298,6 +304,6 @@ This is a fresh implementation — built from scratch with the goal of being sma
 
 `calendar economic [--since ISO] [--until ISO] [--json|-j]` opens the web calendar in Ego Lite and reads the currently loaded rows. It reports UTC timestamps, calendar context, loaded range, and actual, forecast and prior values. Filters and virtualization limit coverage. Date bounds filter loaded rows only, inclusive for `--since` and exclusive for `--until`, with an explicit timezone. Results always report `complete:false`, including when a bound matches no rows.
 
-The web calendar and article fallback require a running Ego Lite session and `ego-browser` on PATH. The commands close their temporary browser spaces after reading. If sign-in or verification is required, the CLI withholds protected content and leaves the tab available for manual action. Chart and candle commands still use desktop CDP on port 9222 by default.
+The web calendar, article fallback and candle reader require a running Ego Lite session and `ego-browser` on PATH. The commands close their temporary browser spaces after reading. If sign-in or verification is required, the CLI withholds data and leaves the tab available for manual action.
 
 `fundamentals NASDAQ:TSLA [--json|-j]` returns a limited US scanner snapshot. `calendar earnings NYSE:CLF [--json|-j]` checks the next earnings date. Dividend and IPO calendars are not implemented. These commands default to text.
