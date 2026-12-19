@@ -161,6 +161,7 @@ Restart Claude Code. The tools below will be available.
 | `chart_set_symbol` | Change the active symbol (e.g. `NASDAQ:AAPL`, `NSE:RELIANCE`) |
 | `chart_set_timeframe` | Change resolution (`1m`, `5m`, `1h`, `1d`, etc.) |
 | `chart_get_ohlcv` | Fetch up to 5,000 most-recent OHLCV bars from the active chart |
+| `news_search` | Match a keyword against titles of currently rendered news-flow headlines (max 20 results) |
 
 More tools coming — see [`docs/roadmap.md`](docs/roadmap.md).
 
@@ -188,7 +189,7 @@ Claude: [calls chart_set_symbol, chart_set_timeframe, chart_get_ohlcv]
 | `TV_MCP_PORT` | `9222` | CDP debug port |
 | `TV_MCP_TARGET` | (auto-detect) | Explicit chart CDP target ID — required when multiple chart pages are open |
 
-The default selects the only `/chart/` page, regardless of CDP listing order. If multiple chart pages are open, it reports their target IDs and requires `TV_MCP_TARGET`; it does not infer desktop tab order. Target IDs may change after a restart. News-flow pages are classified separately and are not chart targets.
+The default selects the only `/chart/` page, regardless of CDP listing order. If multiple chart pages are open, it reports their target IDs and requires `TV_MCP_TARGET`; it does not infer desktop tab order. Target IDs may change after a restart. News-flow pages are classified separately and are not chart targets. `news_search` requires exactly one open news-flow page and searches only the currently rendered headlines, respecting existing page filters; it is not a historical or full-feed search. It returns titles, links, provider, and time, not full articles.
 
 ---
 
