@@ -13,7 +13,7 @@ import { zodToJsonSchema } from 'zod-to-json-schema';
 import { CdpClient } from './connection/cdp.js';
 import { TradingViewPage } from './connection/tradingview.js';
 import { TOOLS } from './tools/index.js';
-import { newsSearchInput, searchLoadedNews } from './tools/news.js';
+import { newsSearchInput, searchLoadedNews, newsInstrumentInput, searchInstrumentNews } from './tools/news.js';
 import { CdpConnectOptionsSchema } from './types.js';
 
 export interface ServerOptions {
@@ -49,10 +49,15 @@ export function createServer(options: ServerOptions = {}): Server {
       name: t.name,
       description: t.description,
       inputSchema: zodToJsonSchema(t.input, { target: 'jsonSchema7' }),
-    })), { name: 'news_search', description: 'Search titles of currently rendered news-flow headlines only; not a historical or full-feed search.', inputSchema: zodToJsonSchema(newsSearchInput, { target: 'jsonSchema7' }) }],
+    })), { name: 'news_search', description: 'Search titles of currently rendered news-flow headlines only; not a historical or full-feed search.', inputSchema: zodToJsonSchema(newsSearchInput, { target: 'jsonSchema7' }) }, { name: 'news_instrument', description: 'Apply an exchange-qualified symbol filter to the open news-flow tab and collect bounded headlines. This changes the news tab filter.', inputSchema: zodToJsonSchema(newsInstrumentInput, { target: 'jsonSchema7' }) }],
   }));
 
   server.setRequestHandler(CallToolRequestSchema, async (request) => {
+    if (request.params.name === 'news_instrument') {
+      const parsed = newsInstrumentInput.parse(request.params.arguments ?? {});
+      const result = await searchInstrumentNews(parsed, cdpOpts.host, cdpOpts.port);
+      return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] };
+    }
     if (request.params.name === 'news_search') {
       const parsed = newsSearchInput.parse(request.params.arguments ?? {});
       const result = await searchLoadedNews(parsed, cdpOpts.host, cdpOpts.port);
