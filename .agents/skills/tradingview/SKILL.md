@@ -21,12 +21,13 @@ This changes the chart; perform it only when the user's request authorizes that 
 
 ## News
 
-`node dist/index.js news-filter EXCHANGE:SYMBOL KEYWORD [COUNT]` sets the instrument on the existing news-flow tab and clears its URL filters; it does not change the chart. Count defaults to 10 and is capped at 50; it limits returned results, not the scan. For example, to find up to 10 CLF headlines mentioning steel:
+`node dist/index.js news-filter EXCHANGE:SYMBOL [KEYWORD] [COUNT]` fetches a TradingView news API batch without changing the chart or news tab. Count defaults to 10 and is capped at 50; keyword matches headlines case-insensitively after fetching the full returned batch. For example:
 
 ```sh
-node dist/index.js news-filter NYSE:CLF steel 10
+node dist/index.js news-filter NYSE:CLF steel 10 --since 2026-12-01T00:00:00Z --until 2026-12-19T00:00:00Z --json
+node dist/index.js news-story tradingview:9c5dd7fe20659:0 -j
 ```
 
-Use an empty quoted keyword, as in `node dist/index.js news-filter NYSE:CLF '' 10`, to return scanned headlines without a keyword filter. The command searches titles only across at most 12 rendered pages, reports the number scanned and `complete:false`, and does not cover the full archive or article bodies. An empty match list does not establish that no relevant news exists. An empty feed can be reported as unavailable. Exactly one news-flow tab must be open. Report titles, sources, timestamps, links and coverage limitations.
+`--since` is inclusive and `--until` exclusive. Both require ISO 8601 date-time with `Z` or an explicit offset; filtering is local to the returned batch, not server-side pagination. The result reports scanned count and observed timestamp range, with `complete:false`: neither an empty match nor a date range proves complete history. The `id` in each result is accepted by `news-story`. Default access is anonymous; add `--desktop` to use the existing TradingView news page's normal context, without bypassing access restrictions. Exactly one open news-flow page is required in desktop mode.
 
-CLI success is JSON on stdout; errors are JSON on stderr with nonzero exit status. `doctor` is human-readable.
+`news-story ID` distinguishes the API-provided body, summary and restricted or unavailable content. Never describe a summary as the full article; even an API-provided body is not guaranteed complete. Paywalled or restricted responses do not expose body text. For both news commands, output is compact text by default; add `--json` or `-j` for JSON. Errors go to stderr with a nonzero exit status. Chart commands retain their JSON output; `doctor` remains human-readable.

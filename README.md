@@ -266,3 +266,7 @@ This software is provided "as is" without warranty of any kind. By running it, y
 ## Acknowledgments
 
 This is a fresh implementation — built from scratch with the goal of being small, well-typed, and easy to read. If you've worked on similar tools in this space, thanks for paving the way.
+
+### News CLI
+
+`news-filter NYSE:CLF steel 10 [--since 2026-12-01T00:00:00Z] [--until 2026-12-19T00:00:00Z] [--desktop] [--json|-j]` queries one API batch and filters titles locally. `--since` is inclusive, `--until` exclusive; both require an explicit timezone. Results include the scanned count and observed range and are not a complete history. `news-story ID [--desktop] [--json|-j]` returns the service-provided body when permitted, separately from summary and access status; a body is not guaranteed complete. Anonymous access is the default; desktop mode uses the existing news page's context. Default output is text; JSON is opt-in.
