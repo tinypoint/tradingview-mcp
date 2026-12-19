@@ -19,12 +19,37 @@ import {
 import type { CdpConnectOptions } from '../types.js';
 
 /** A subset of CDP target metadata we care about. */
-interface CdpTarget {
+export interface CdpTarget {
   id: string;
   type: string;
   title: string;
   url: string;
   webSocketDebuggerUrl?: string;
+}
+
+/** Classify only real TradingView URLs; news targets are kept separate for future tools. */
+export function classifyTarget(target: CdpTarget): 'chart' | 'news' | 'other' {
+  if (target.type !== 'page') return 'other';
+  try {
+    const url = new URL(target.url);
+    if (url.protocol !== 'https:' || !(url.hostname === 'tradingview.com' || url.hostname.endsWith('.tradingview.com'))) return 'other';
+    if (/^\/chart(?:\/|$)/.test(url.pathname)) return 'chart';
+    if (/^\/news-flow(?:\/|$)/.test(url.pathname)) return 'news';
+  } catch { /* Ignore malformed URLs. */ }
+  return 'other';
+}
+
+export function selectChartTarget(targets: CdpTarget[], preferredTargetId?: string): CdpTarget {
+  if (preferredTargetId) {
+    const target = targets.find(t => t.id === preferredTargetId);
+    if (!target) throw new ConnectionError(`No CDP target found with id "${preferredTargetId}".`);
+    if (classifyTarget(target) !== 'chart') throw new ConnectionError(`CDP target "${preferredTargetId}" is not a TradingView chart page.`);
+    return target;
+  }
+  const charts = targets.filter(t => classifyTarget(t) === 'chart');
+  if (charts.length === 1) return charts[0]!;
+  if (charts.length === 0) throw new ConnectionError('No TradingView chart page found; open a chart or set TV_MCP_TARGET.');
+  throw new ConnectionError(`Multiple TradingView chart pages found (${charts.map(t => t.id).join(', ')}); set TV_MCP_TARGET to the desired chart. Tab order cannot be determined reliably.`);
 }
 
 export class CdpClient {
@@ -41,7 +66,7 @@ export class CdpClient {
 
   /**
    * Locate the TradingView page among the running Chromium/Electron targets.
-   * Falls back to any Electron/Chromium target with "tradingview" in the URL.
+   * Select a unique chart, or require an explicit target when ambiguous.
    */
   async findTradingViewTarget(): Promise<CdpTarget> {
     let targets: CdpTarget[];
@@ -54,34 +79,7 @@ export class CdpClient {
       throw new TradingViewNotRunningError(this.port);
     }
 
-    if (this.preferredTargetId) {
-      const explicit = targets.find((t) => t.id === this.preferredTargetId);
-      if (!explicit) {
-        throw new ConnectionError(
-          `No CDP target found with id "${this.preferredTargetId}".`,
-        );
-      }
-      return explicit;
-    }
-
-    const tvTarget = targets.find(
-      (t) =>
-        t.type === 'page' &&
-        (t.url.includes('tradingview.com') ||
-          t.title.toLowerCase().includes('tradingview')),
-    );
-
-    if (!tvTarget) {
-      throw new ConnectionError(
-        `Found ${targets.length} CDP target(s) on ${this.host}:${this.port}, but ` +
-          `none look like TradingView. Targets: ${targets
-            .map((t) => `${t.type}:${t.title || t.url}`)
-            .slice(0, 5)
-            .join(', ')}`,
-      );
-    }
-
-    return tvTarget;
+    return selectChartTarget(targets, this.preferredTargetId);
   }
 
   /** Connect to the located TradingView target. Idempotent. */

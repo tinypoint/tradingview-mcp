@@ -186,7 +186,9 @@ Claude: [calls chart_set_symbol, chart_set_timeframe, chart_get_ohlcv]
 |---|---|---|
 | `TV_MCP_HOST` | `localhost` | CDP host |
 | `TV_MCP_PORT` | `9222` | CDP debug port |
-| `TV_MCP_TARGET` | (auto-detect) | Explicit CDP target ID — only needed if you have multiple TradingView windows open |
+| `TV_MCP_TARGET` | (auto-detect) | Explicit chart CDP target ID — required when multiple chart pages are open |
+
+The default selects the only `/chart/` page, regardless of CDP listing order. If multiple chart pages are open, it reports their target IDs and requires `TV_MCP_TARGET`; it does not infer desktop tab order. Target IDs may change after a restart. News-flow pages are classified separately and are not chart targets.
 
 ---
 

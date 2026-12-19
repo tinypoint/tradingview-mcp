@@ -53,35 +53,11 @@ async function checkTradingViewPage(
   port: number,
 ): Promise<CheckResult> {
   try {
-    const targets = (await CDP.List({ host, port })) as Array<{
-      type: string;
-      url: string;
-      title: string;
-    }>;
-    const tv = targets.find(
-      (t) =>
-        t.type === 'page' &&
-        (t.url.includes('tradingview.com') ||
-          t.title.toLowerCase().includes('tradingview')),
-    );
-    if (!tv) {
-      return {
-        name: 'TradingView page found',
-        ok: false,
-        detail: `No TradingView page among ${targets.length} target(s).`,
-      };
-    }
-    return {
-      name: 'TradingView page found',
-      ok: true,
-      detail: tv.title || tv.url,
-    };
-  } catch {
-    return {
-      name: 'TradingView page found',
-      ok: false,
-      detail: 'Could not list CDP targets',
-    };
+    const cdp = new CdpClient({ host, port, targetId: process.env.TV_MCP_TARGET });
+    const target = await cdp.findTradingViewTarget();
+    return { name: 'TradingView chart found', ok: true, detail: `${target.title || target.url} (${target.id})` };
+  } catch (cause) {
+    return { name: 'TradingView chart found', ok: false, detail: cause instanceof Error ? cause.message : String(cause) };
   }
 }
 
@@ -89,7 +65,7 @@ async function checkTvWidget(
   host: string,
   port: number,
 ): Promise<CheckResult> {
-  const cdp = new CdpClient({ host, port });
+  const cdp = new CdpClient({ host, port, targetId: process.env.TV_MCP_TARGET });
   try {
     const page = new TradingViewPage(cdp);
     const state = await page.getChartState();
