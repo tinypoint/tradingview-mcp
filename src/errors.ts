@@ -34,7 +34,7 @@ export class ToolExecutionError extends TradingViewMcpError {
     message: string,
     cause?: unknown,
   ) {
-    super(`[${tool}] ${message}`, cause);
+    super(`[${tool}] ${message}${cause instanceof Error ? `: ${cause.message}` : ''}`, cause);
     this.name = 'ToolExecutionError';
   }
 }
