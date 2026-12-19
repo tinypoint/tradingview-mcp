@@ -18,14 +18,21 @@ export async function runCommand(args: string[]): Promise<unknown> {
   }
   if (command === 'calendar') {
     if (value === 'economic') {
-      let since:string|undefined,until:string|undefined;
-      for(let i=2;i<args.length;i++){const flag=args[i]!;if(flag!=='--since'&&flag!=='--until')throw new Error('Usage: calendar economic [--since ISO] [--until ISO] [--json|-j]');const v=args[++i];if(!v)throw new Error(`Missing value for ${flag}`);if(flag==='--since')since=v;else until=v;}
-      return economicCalendar(opts.host,opts.port,since,until);
+      let since: string | undefined, until: string | undefined, desktop = false;
+      for (let i = 2; i < args.length; i++) {
+        const flag = args[i];
+        if (flag === '--desktop') { desktop = true; continue; }
+        if (flag !== '--since' && flag !== '--until') throw new Error('Usage: calendar economic [--desktop] [--since ISO] [--until ISO] [--json|-j]');
+        const time = args[++i];
+        if (!time || time.startsWith('--')) throw new Error('Missing value for ' + flag);
+        if (flag === '--since') since = time; else until = time;
+      }
+      return economicCalendar(opts.host, opts.port, since, until, desktop);
     }
     if (value === 'earnings') {if(!extra || rest.length) throw new Error('Usage: calendar earnings EXCHANGE:SYMBOL [--json|-j]');return calendar(extra);}
     if(value === 'dividends' || value === 'ipo')throw new Error('This calendar type is visible in TradingView Desktop but has not yet been implemented.');
     if(value && !extra) return calendar(value);
-    throw new Error('Usage: calendar economic [--since ISO] [--until ISO] | calendar earnings EXCHANGE:SYMBOL');
+    throw new Error('Usage: calendar economic [--desktop] [--since ISO] [--until ISO] | calendar earnings EXCHANGE:SYMBOL');
   }
   if (command === 'news-filter' || command === 'news-story') {
     const raw=args.slice(1);

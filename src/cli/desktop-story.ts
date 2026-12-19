@@ -1,20 +1,12 @@
 import CDP from 'chrome-remote-interface';
+import { interpretPage, readStoryPage, validateStoryPath } from './story-page.js';
 import { classifyTarget, type CdpTarget } from '../connection/cdp.js';
+
+export { interpretPage, validateStoryPath } from './story-page.js';
 
 type ShellTab={id:string;active:boolean};
 const sleep=(ms:number)=>new Promise(r=>setTimeout(r,ms));
 const tabsExpression=`[...document.querySelectorAll('.tab')].map(x=>({id:x.id,active:x.classList.contains('active')}))`;
-export function validateStoryPath(path:unknown):string {
- if(typeof path!=='string'||!path.startsWith('/news/')||path.startsWith('//'))throw new Error('News service did not provide a safe article page path.');
- const u=new URL(path,'https://www.tradingview.com');if(u.origin!=='https://www.tradingview.com'||!u.pathname.startsWith('/news/')||u.username||u.password)throw new Error('Unsafe article page path.');return u.href;
-}
-export function interpretPage(result:any) {
- if(!result || result.status==='unavailable')return {page_access:'unavailable',page_body:null,page_note:'Article page did not expose readable content.'};
- if(result.status==='restricted')return {page_access:'restricted',page_body:null,page_note:'Page displays a sign-in, subscription or access restriction.'};
- if(result.status==='partial')return {page_access:'partial',page_body:null,page_note:'Page indicates partial or restricted content; no body extracted.'};
- if(result.status!=='visible'||typeof result.body!=='string'||!result.body.trim())return {page_access:'unavailable',page_body:null,page_note:'No visible article paragraphs found.'};
- return {page_access:'visible_body',page_body:result.body.slice(0,30000),page_note:'Visible article page content; may be incomplete or truncated.'};
-}
 export async function readDesktopStory(path:unknown,host:string,port:number) {
  const url=validateStoryPath(path),before=await CDP.List({host,port}) as unknown as CdpTarget[];
  const news=before.filter(t=>classifyTarget(t)==='news');
@@ -37,8 +29,8 @@ export async function readDesktopStory(path:unknown,host:string,port:number) {
   }
   if(!targetId||!ownTab)throw new Error('Temporary article page did not open or could not be identified.');
   article=await CDP({host,port,target:targetId});
-  const expression=`(()=>{if(document.readyState!=='complete')return {status:'loading'};const a=document.querySelector('article:not([data-qa-id="news-headline-card"])');if(!a)return {status:'unavailable'};const visible=e=>{for(let x=e;x;x=x.parentElement){let s=getComputedStyle(x);if(s.display==='none'||s.visibility!=='visible'||Number(s.opacity)<1||s.filter.includes('blur(')||s.clipPath!=='none'||x.hidden||x.getAttribute('aria-hidden')==='true'||x.hasAttribute('inert'))return false;if(x!==e&&/(hidden|clip)/.test(s.overflowY)){let a=e.getBoundingClientRect(),b=x.getBoundingClientRect();if(a.top<b.top||a.bottom>b.bottom)return false;}}return e.getClientRects().length>0};const body=a.querySelector('[class*="body-"]');if(!body)return {status:'unavailable'};const hints=[...a.querySelectorAll('p,button,a,div')].filter(e=>visible(e)&&e.children.length===0).map(e=>e.innerText?.trim()||'').filter(Boolean);const blocked=hints.some(s=>/^(subscribe|sign in|log in|unlock|upgrade|subscription required|subscriber.only|read the full article|continue reading)(\\b|\\s|$)/i.test(s));if(blocked)return {status:'restricted'};const all=[...body.querySelectorAll('p')];const paragraphs=all.filter(visible).map(e=>e.innerText.trim()).filter(Boolean);if(!paragraphs.length)return {status:'unavailable'};if(paragraphs.length!==all.length)return {status:'partial'};return {status:'visible',body:paragraphs.join('\\n\\n')}})()`;
-  for(let i=0;i<60;i++){const r=await article.Runtime.evaluate({expression,returnByValue:true});if(r.exceptionDetails)throw new Error('Could not inspect article page.');if(r.result.value?.status==='visible'||r.result.value?.status==='restricted'||r.result.value?.status==='partial')return interpretPage(r.result.value);await sleep(200);}
+  const expression = '(' + readStoryPage + ')(' + JSON.stringify({ path: new URL(url).pathname }) + ')';
+  for(let i=0;i<60;i++){const r=await article.Runtime.evaluate({expression,returnByValue:true});if(r.exceptionDetails)throw new Error('Could not inspect article page.');if(r.result.value?.status==='visible'||r.result.value?.status==='restricted'||r.result.value?.status==='partial'||r.result.value?.status==='login'||r.result.value?.status==='verification')return interpretPage(r.result.value);await sleep(200);}
   return interpretPage({status:'unavailable'});
  }finally{
   if(article)await article.close();if(source)await source.close();

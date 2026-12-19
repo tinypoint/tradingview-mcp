@@ -89,10 +89,11 @@ npm run build
 - [X Search](.agents/skills/x-search/SKILL.md) searches X and reads individual posts, quotes, and optional conversation replies.
 - [Google Search](.agents/skills/google-search/SKILL.md) reads organic Google web results.
 
-To use the search skills across projects, run this from the repository root. If a skill is already installed, review that copy before replacing it.
+To use the skills across projects, run the commands you need from the repository root. If a skill is already installed, review that copy before replacing it.
 
 ```sh
 mkdir -p "$HOME/.agents/skills"
+ln -s "$PWD/.agents/skills/tradingview" "$HOME/.agents/skills/tradingview"
 ln -s "$PWD/.agents/skills/x-search" "$HOME/.agents/skills/x-search"
 ln -s "$PWD/.agents/skills/google-search" "$HOME/.agents/skills/google-search"
 ```
@@ -285,4 +286,10 @@ This is a fresh implementation — built from scratch with the goal of being sma
 
 ### News CLI
 
-`news-filter NYSE:CLF 10 [--json|-j]` queries one news API batch; it no longer supports keyword, time filtering, or desktop mode. Results report the scanned count and observed range and are not a complete history. `news-story ID [--desktop] [--json|-j]` returns the service-provided body separately from summary and access status. Desktop mode also opens a temporary article tab, reads visible page paragraphs when access checks permit, then closes it and restores the prior active tab. API permission and page access are reported separately; neither body is guaranteed complete. `fundamentals NASDAQ:TSLA [--json|-j]` returns a limited US scanner snapshot with missing fields and period information. `calendar earnings NYSE:CLF [--json|-j]` checks the next earnings date only. `calendar economic [--since ISO] [--until ISO] [--json|-j]` reads currently loaded rows from one open TradingView Desktop Economic Calendar tab, using existing page filters; it is incomplete and reports actual, forecast and prior values. Date limits are local, inclusive/exclusive, with an explicit timezone. Dividend and IPO calendar reading is not implemented. These commands default to text.
+`news-filter NYSE:CLF 10 [--json|-j]` reads one news API batch and reports the number scanned and the observed date range. `news-story ID [--desktop] [--json|-j]` starts with the news API. When the response contains only a headline or summary, or the API body is restricted or missing, the command opens the TradingView article from the API's validated path in Ego Lite. It reads visible paragraphs only when page access and visibility can be verified. API `access`, `permission` and `body` stay separate from `page_access`, `page_body` and `page_source`. Neither body is guaranteed complete. If the API response cannot provide the article's identity or path, a browser fallback cannot supply it.
+
+`calendar economic [--desktop] [--since ISO] [--until ISO] [--json|-j]` opens the web calendar in Ego Lite by default and reads the currently loaded rows. It reports UTC timestamps, calendar context, loaded range, and actual, forecast and prior values. Filters and virtualization limit coverage. Date bounds filter loaded rows only, inclusive for `--since` and exclusive for `--until`, with an explicit timezone. Results always report `complete:false`, including when a bound matches no rows. Use `--desktop` to read from one already open TradingView Desktop economic calendar tab.
+
+The default web paths require a running Ego Lite session and `ego-browser` on PATH. The commands close their temporary browser spaces after reading. If sign-in or verification is required, the CLI withholds protected content and leaves the tab available for manual action. The commands use Desktop only when requested with `--desktop`. In desktop news mode, the CLI uses the existing news tab for the API and opens a temporary article tab. Chart and candle commands still use desktop CDP on port 9222 by default.
+
+`fundamentals NASDAQ:TSLA [--json|-j]` returns a limited US scanner snapshot. `calendar earnings NYSE:CLF [--json|-j]` checks the next earnings date. Dividend and IPO calendars are not implemented. These commands default to text.

@@ -16,7 +16,7 @@ export async function fundamentals(symbol: string) {
 }
 export async function calendar(symbol:string) {
  const data=await fundamentals(symbol); const next=data.values.earnings_release_next_date;
- return {symbol:data.symbol,source:data.source,access:data.access,retrieved_at:data.retrieved_at,timezone:'UTC',events:typeof next==='string' && Date.parse(next)>=Date.now()?[{type:'next_earnings_release',time:next,source_field:'earnings_release_next_date',time_precision:'as supplied by scanner; subject to change'}]:[],company_coverage:'Only the next earnings release field is checked; dividends, splits and other events are not covered.',macro:{available:false,reason:'Macro events are not included in this earnings command; use calendar economic with the Desktop economic page.'},complete:false};
+ return {symbol:data.symbol,source:data.source,access:data.access,retrieved_at:data.retrieved_at,timezone:'UTC',events:typeof next==='string' && Date.parse(next)>=Date.now()?[{type:'next_earnings_release',time:next,source_field:'earnings_release_next_date',time_precision:'as supplied by scanner; subject to change'}]:[],company_coverage:'Only the next earnings release field is checked; dividends, splits and other events are not covered.',macro:{available:false,reason:'Macro events are not included in this earnings command; use calendar economic.'},complete:false};
 }
 export function formatData(command:string, value:unknown):string {
  const d=value as any;

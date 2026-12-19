@@ -1,5 +1,6 @@
 import CDP from 'chrome-remote-interface';
 import { readDesktopStory } from './desktop-story.js';
+import { readWebStory } from './story-page.js';
 import { z } from 'zod';
 import { classifyTarget, type CdpTarget } from '../connection/cdp.js';
 
@@ -25,9 +26,26 @@ export async function listNews(symbol:string, limit:number, host:string, port:nu
 function astText(node:unknown):string {if(typeof node==='string')return node;if(Array.isArray(node))return node.map(astText).join('');if(node&&typeof node==='object'){const n=node as {children?:unknown;type?:string};const text=astText(n.children);return n.type==='paragraph'||n.type==='p'||n.type==='*'?text+'\n\n':text;}return '';}
 export function parseStory(j:any) {
   const restricted=j.paywall===true || (typeof j.permission==='string' && !['full','full_access'].includes(j.permission.toLowerCase()));
-  const text=astText(j.ast_description).trim().slice(0,30000);
-  return {id:j.id??null,title:j.title??null,published:typeof j.published==='number'?new Date(j.published*1000).toISOString():null,provider:j.provider?.name??null,paywall:j.paywall??null,permission:j.permission??null,access:restricted?'restricted':text?'provided_body':'no_body',body:restricted?null:(text||null),summary:typeof j.short_description==='string'?j.short_description.slice(0,3000):null,body_may_be_incomplete:true};
+  const summary = typeof j.short_description === 'string' ? j.short_description.trim() : '';
+  const text = astText(j.ast_description).trim();
+  const normalize = (value: string) => value.replace(/\s+/g, ' ').trim();
+  const headline = typeof j.title === 'string' ? j.title : '';
+  const normalizedText = normalize(text);
+  const body = restricted || !text || [summary, headline].some(value => normalizedText === normalize(value)) ? null : text.slice(0, 30000);
+  return {id:j.id??null,title:j.title??null,published:typeof j.published==='number'?new Date(j.published*1000).toISOString():null,provider:j.provider?.name??null,paywall:j.paywall??null,permission:j.permission??null,access:restricted?'restricted':body?'provided_body':'no_body',body,summary:typeof j.short_description==='string'?j.short_description.slice(0,3000):null,body_may_be_incomplete:true};
 }
 export async function getStory(id:string,desktop:boolean,host:string,port:number) {
-  z.string().min(1).max(250).regex(/^[\w:.,-]+$/).parse(id);const u=new URL('https://news-mediator.tradingview.com/public/news/v1/story');for(const [k,v] of Object.entries({id,lang:'en',user_prostatus:'non_pro'}))u.searchParams.set(k,v);const j=await getJson(u,desktop,host,port);if(!j||typeof j!=='object'||j.id!==id)throw new Error('Unexpected story response or mismatched article ID.');const parsed=parseStory(j);if(!desktop)return {...parsed,auth:'anonymous'};const page=await readDesktopStory(j.story_path,host,port);return {...parsed,auth:'desktop',...page};
+  z.string().min(1).max(250).regex(/^[\w:.,-]+$/).parse(id);
+  const url = new URL('https://news-mediator.tradingview.com/public/news/v1/story');
+  url.search = new URLSearchParams({ id, lang: 'en', user_prostatus: 'non_pro' }).toString();
+  const response = await getJson(url, desktop, host, port);
+  if (!response || typeof response !== 'object' || response.id !== id) {
+    throw new Error('Unexpected story response or mismatched article ID.');
+  }
+  const parsed = parseStory(response);
+  if (desktop) {
+    return { ...parsed, auth: 'desktop', ...await readDesktopStory(response.story_path, host, port), page_source: 'desktop' };
+  }
+  if (parsed.body) return { ...parsed, auth: 'anonymous' };
+  return { ...parsed, auth: 'anonymous', ...await readWebStory(response.story_path) };
 }
