@@ -25,9 +25,9 @@ USAGE
   tradingview-mcp doctor         run setup diagnostics
   tradingview-mcp candles EXCHANGE:SYMBOL TIMEFRAME [count]
   tradingview-mcp news-filter EXCHANGE:SYMBOL [count] [--json|-j]
-  tradingview-mcp news-story ID [--desktop] [--json|-j]
+  tradingview-mcp news-story ID [--json|-j]
   tradingview-mcp fundamentals EXCHANGE:SYMBOL [--json|-j]
-  tradingview-mcp calendar economic [--desktop] [--since ISO] [--until ISO] [--json|-j]
+  tradingview-mcp calendar economic [--since ISO] [--until ISO] [--json|-j]
   tradingview-mcp calendar earnings EXCHANGE:SYMBOL [--json|-j]
   tradingview-mcp state | ohlcv [count]
   tradingview-mcp set-symbol SYMBOL | set-timeframe TIMEFRAME

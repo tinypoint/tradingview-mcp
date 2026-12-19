@@ -1,13 +1,6 @@
-import CDP from 'chrome-remote-interface';
 import { pageGate, readEgoPage } from './ego-page.js';
 
 const calendarUrl = 'https://www.tradingview.com/economic-calendar/';
-type Source = 'web' | 'desktop';
-const sources = {
-  web: { source: 'TradingView web economic calendar page (Ego Lite)', access: 'existing Ego Lite page context; account or permission not independently verified' },
-  desktop: { source: 'TradingView Desktop economic calendar page', access: 'existing desktop page context; account or permission not independently verified' },
-};
-
 const readCalendar = String.raw`() => {
   ${pageGate}
   const gate = pageGate();
@@ -53,10 +46,9 @@ function bounds(since?: string, until?: string) {
   return { start, end };
 }
 
-export function selectEconomic(raw: CalendarPage | null, since?: string, until?: string, mode: Source = 'web') {
+export function selectEconomic(raw: CalendarPage | null, since?: string, until?: string) {
   const { start, end } = bounds(since, until);
-  if (raw?.status === 'login' || raw?.status === 'verification') throw new Error(mode === 'web' ?
-    'TradingView requires sign-in or verification. Complete it in Ego Lite before retrying.' : 'TradingView Desktop requires sign-in or verification.');
+  if (raw?.status === 'login' || raw?.status === 'verification') throw new Error('TradingView requires sign-in or verification. Complete it in Ego Lite before retrying.');
   if (raw?.status === 'restricted' || raw?.status === 'unexpected_page') throw new Error('TradingView calendar was blocked by a dialog or did not reach the expected page.');
   if (!raw || !Array.isArray(raw.events) || raw.events.length === 0) {
     throw new Error('No readable economic event rows on the TradingView calendar page. The view may be empty, loading or unavailable.');
@@ -65,7 +57,8 @@ export function selectEconomic(raw: CalendarPage | null, since?: string, until?:
   if (valid.length !== raw.events.length) throw new Error('Calendar page rows are incomplete or changed; cannot safely interpret them.');
   const times = valid.map(e => Date.parse(e.time));
   return {
-    type: 'economic', ...sources[mode], source_url: raw.url, retrieved_at: new Date().toISOString(), timezone: 'UTC',
+    type: 'economic', source: 'TradingView web economic calendar page (Ego Lite)',
+    access: 'existing Ego Lite page context; account or permission not independently verified', source_url: raw.url, retrieved_at: new Date().toISOString(), timezone: 'UTC',
     page_timezone: raw.pageTimezone ?? null, page_filters: { countries: raw.countries ?? null, other: 'Existing category, importance and week filters apply; inspect the page.' },
     page_period: raw.pagePeriod ?? null, loaded_count: valid.length,
     loaded_range: { from: new Date(Math.min(...times)).toISOString(), to: new Date(Math.max(...times)).toISOString() },
@@ -78,26 +71,10 @@ export function selectEconomic(raw: CalendarPage | null, since?: string, until?:
   };
 }
 
-export async function economicCalendar(host: string, port: number, since?: string, until?: string, desktop = false) {
+export async function economicCalendar(since?: string, until?: string) {
   bounds(since, until);
-  if (!desktop) {
-    const raw = await readEgoPage<CalendarPage & { status: string }>('economic calendar', calendarUrl, readCalendar);
-    return selectEconomic(raw, since, until);
-  }
-  const targets = await CDP.List({ host, port });
-  const pages = targets.filter(target => {
-    try {
-      const url = new URL(target.url);
-      return target.type === 'page' && url.origin + url.pathname === calendarUrl;
-    } catch { return false; }
-  });
-  if (pages.length !== 1) throw new Error('Expected exactly one open TradingView economic calendar tab; found ' + pages.length + '. Open that type in the calendar tab.');
-  const client = await CDP({ host, port, target: pages[0]!.id });
-  try {
-    const result = await client.Runtime.evaluate({ expression: '(' + readCalendar + ')()', returnByValue: true });
-    if (result.exceptionDetails || !result.result.value) throw new Error('Failed to read economic calendar page.');
-    return selectEconomic(result.result.value, since, until, 'desktop');
-  } finally { await client.close(); }
+  const raw = await readEgoPage<CalendarPage & { status: string }>('economic calendar', calendarUrl, readCalendar);
+  return selectEconomic(raw, since, until);
 }
 
 export function formatEconomic(value: unknown): string {

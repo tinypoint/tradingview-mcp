@@ -34,7 +34,7 @@ export function interpretPage(result?: StoryPage) {
     'The browser did not reach the requested TradingView article.' : 'Article page did not expose verifiable visible paragraphs.' };
 }
 
-export const readStoryPage = String.raw`({path}) => {
+const readStoryPage = String.raw`({path}) => {
   ${pageGate}
   const gate = pageGate();
   if (gate) return {status: gate};
